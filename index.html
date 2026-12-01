@@ -1169,7 +1169,8 @@ function buildDashData(){
   {name:'Kimyoviy moddalar',v:sumCodes(['PR17'])}
  ];
 
- let activeIdx=months.map((_,i)=>i).filter(i=>rev.Jami[i]>0||pnl.rev[i]>0||cost.Jami[i]>0);
+ let revIdx=months.map((_,i)=>i).filter(i=>rev.Jami[i]>0||pnl.rev[i]>0);
+ let activeIdx=revIdx.length?revIdx:months.map((_,i)=>i).filter(i=>cost.Jami[i]>0);
  if(!activeIdx.length)activeIdx=[0];
  return {months,dirs,rev,qty,cost,totExp,gp,dirNet,unitCost,pnl,costBreak,activeIdx};
 }
@@ -1300,7 +1301,7 @@ dash(){
    </div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-6 flex flex-col justify-between">
-   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — 3 YO'NALISH (${cLbl})</div>
+   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — ${esc(selDir==='Barchasi'?"3 YO'NALISH":tr(selDir))} (${cLbl})</div>
    <div class="flex-1 flex items-center"><canvas id="c_trend3" height="145"></canvas></div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-4 flex flex-col justify-between">
@@ -1372,7 +1373,7 @@ dash(){
    </table>
   </div>
   <div class="bi-card p-3.5 lg:col-span-7">
-   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">OYLIK XARAJATLAR TARKIBI VA DAROMAD (${cLbl})</div>
+   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">OYLIK XARAJATLAR TARKIBI VA DAROMAD — ${esc(tr(selDir))} (${cLbl})</div>
    <canvas id="c_mix" height="135"></canvas>
   </div>
  </div>`;
@@ -1808,11 +1809,18 @@ bs(){
   const pad=(!isTot&&!isGrp)?'padding-left:24px;color:var(--mu)':'';
   const td0=`<td style="position:sticky;left:0;min-width:290px;background:${isTot?'#101813':isNrp?'#1b1a12':'var(--panel)'};border-right:1px solid var(--line);${pad}">${esc(tr(b.name))}</td>`;
   const tdC=`<td class="mu text-center">${esc(b.code||'—')}</td>`;
+ const cd=String(b.code||'').trim();
+  const canDrill=bsHasDrill(cd);
+  const cell=(val,yr,m0,extraCls='')=>{
+   if(!canDrill||!val)return `<td class="num ${extraCls}">${sgCur(val)}</td>`;
+   return `<td class="num ${extraCls}" onclick="bsDrill('${cd}',${yr},${m0})" title="Manba sahifasiga o'tish" style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(212,166,58,.45);text-underline-offset:3px">${sgCur(val)}</td>`;
+  };
   if(all){
-   rows+=`<tr class="${cls}" style="${bg}">${td0}${tdC}${yIdx.map(ci=>{const v=getV(b,ci);return `<td class="num">${sgCur(v)}</td>`}).join('')}</tr>`;
+   rows+=`<tr class="${cls}" style="${bg}">${td0}${tdC}${yIdx.map((ci,m0)=>cell(getV(b,ci),by,m0)).join('')}</tr>`;
   }else{
    const s=getV(b,prevCI),e=getV(b,curCI),d=e-s;
-   rows+=`<tr class="${cls}" style="${bg}">${td0}${tdC}<td class="num">${sgCur(s)}</td><td class="num font-semibold">${sgCur(e)}</td><td class="num ${d>0?'pos':d<0?'neg':'mu'}">${fmtCur(d,true)}</td></tr>`;
+   const pY=mi>0?by:(by-1),pM=mi>0?(mi-1):11;
+   rows+=`<tr class="${cls}" style="${bg}">${td0}${tdC}${cell(s,pY,pM)}${cell(e,by,mi,'font-semibold')}<td class="num ${d>0?'pos':d<0?'neg':'mu'}">${fmtCur(d,true)}</td></tr>`;
   }
  });
  const sel=monthCal(by,mi,cols.map(c=>c.y),"(y,m)=>{window.bsYear=y;window.bsMonth=m;window.bsMode='one';document.querySelector('.nav.on').click()}");
@@ -2364,6 +2372,8 @@ function drawCharts(){
  if(!DD)return;
  const labels=DD.months.map(m=>m.lbl);
  const cv=arr=>(arr||[]).map(v=>curAmt(v)||0);
+ const selDir=window.dashDir||'Barchasi';
+ const isAllDir=selDir==='Barchasi';
  const selMetric=window.dashMetric||'Daromad';
  const defIdx=DD.activeIdx[DD.activeIdx.length-1];
  const selIdx=(window.dashColIdx!=null&&window.dashColIdx>=0&&window.dashColIdx<DD.months.length)?window.dashColIdx:defIdx;
@@ -2376,53 +2386,85 @@ function drawCharts(){
   return DD.rev[key]||[];
  };
 
+ // 1) Trend grafigi — tanlangan yo'nalish bo'yicha filtrlanadi
  if($('c_trend3')){
+  const allSets=[
+   {key:'Дробление',label:tr('Дробление'),data:cvCut(pickDirArr('Дробление')),borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
+   {key:'Пробирный анализ',label:tr('Пробирный анализ'),data:cvCut(pickDirArr('Пробирный анализ')),borderColor:'#f97316',backgroundColor:'rgba(249,115,22,.12)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
+   {key:'ICP-OES анализ',label:tr('ICP-OES анализ'),data:cvCut(pickDirArr('ICP-OES анализ')),borderColor:'#14b8a6',backgroundColor:'rgba(20,184,166,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
+   {key:'Прочие',label:tr('Прочие'),data:cvCut(pickDirArr('Прочие')),borderColor:'#a855f7',backgroundColor:'rgba(168,85,247,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false}
+  ];
+  const datasets=isAllDir?allSets.slice(0,3):allSets.filter(d=>d.key===selDir);
   charts.c_trend3=new Chart($('c_trend3'),{
    type:'line',
-   data:{
-    labels,
-    datasets:[
-     {label:'Дробление',data:cvCut(pickDirArr('Дробление')),borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,.12)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
-     {label:'Пробирный анализ',data:cvCut(pickDirArr('Пробирный анализ')),borderColor:'#f97316',backgroundColor:'rgba(249,115,22,.10)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
-     {label:'ICP-OES анализ',data:cvCut(pickDirArr('ICP-OES анализ')),borderColor:'#14b8a6',backgroundColor:'rgba(20,184,166,.12)',fill:true,tension:.3,pointRadius:4,spanGaps:false}
-    ]
-   },
+   data:{labels,datasets},
    options:{plugins:{legend:{position:'bottom'}},scales:{y:{ticks:{callback:v=>fmt(v)}}}}
   });
  }
 
+ // 2) Ulush (Donut) grafigi — tanlangan yo'nalish ajralib chiqadi, qolganlari xiralashadi
  if($('c_dir_donut')){
   const dKeys=['Дробление','Пробирный анализ','ICP-OES анализ','Прочие'];
-  const dVals=dKeys.map(k=>{
+  const baseCols=['#2563eb','#f97316','#14b8a6','#a855f7'];
+  const rawVals=dKeys.map(k=>{
    const arr=pickDirArr(k);
    const raw=(window.dashMode==='all')?arr.reduce((a,b)=>a+n(b),0):(arr[selIdx]||0);
-   return Math.max(0,curAmt(raw)||0);
+   return curAmt(raw)||0;
   });
+  const hasPos=rawVals.some(v=>v>0);
+  const dVals=hasPos?rawVals.map(v=>Math.max(0,v)):rawVals.map(v=>Math.abs(v));
+  const total=dVals.reduce((a,b)=>a+b,0);
+  const bgCols=dKeys.map((k,i)=>(isAllDir||k===selDir)?baseCols[i]:(baseCols[i]+'33'));
+  const offsets=dKeys.map(k=>(!isAllDir&&k===selDir)?14:0);
+  const emptyPlugin={
+   id:'emptyDonut',
+   afterDraw(ch){
+    if(total>0)return;
+    const {ctx,chartArea:{left,right,top,bottom}}=ch;
+    ctx.save();
+    ctx.fillStyle=isLight?'#5c6b64':'#8a9a92';
+    ctx.font='600 13px "IBM Plex Sans", sans-serif';
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText("Bu oyda ma'lumot yo'q",(left+right)/2,(top+bottom)/2);
+    ctx.restore();
+   }
+  };
   charts.c_dir_donut=new Chart($('c_dir_donut'),{
    type:'doughnut',
    data:{
     labels:dKeys.map(k=>tr(k)),
-    datasets:[{data:dVals,backgroundColor:['#2563eb','#f97316','#14b8a6','#a855f7'],borderWidth:0,hoverOffset:6}]
+    datasets:[{
+     data:total>0?dVals:[1],
+     backgroundColor:total>0?bgCols:['rgba(138,154,146,.15)'],
+     offset:total>0?offsets:[0],
+     borderWidth:0,
+     hoverOffset:total>0?6:0
+    }]
    },
-   options:{cutout:'62%',plugins:{legend:{position:'bottom',labels:{boxWidth:12,padding:10}}}}
+   options:{cutout:'62%',plugins:{legend:{position:'bottom',labels:{boxWidth:12,padding:10}},tooltip:{enabled:total>0}}},
+   plugins:[emptyPlugin]
   });
  }
 
+ // 3) Oylik xarajatlar tarkibi va daromad — tanlangan yo'nalishga moslashadi
  if($('c_mix')){
+  const mixDatasets=isAllDir?[
+   {type:'line',label:'Daromad',data:cvCut(DD.pnl.rev),borderColor:'#14b8a6',backgroundColor:'#14b8a6',tension:.3,pointRadius:3,spanGaps:false},
+   {type:'bar',label:'Sebestoimost',data:cv(DD.pnl.cogs),backgroundColor:'#2563eb',borderRadius:4,stack:'exp'},
+   {type:'bar',label:'Davr xarajatlari',data:cv(DD.pnl.period),backgroundColor:'#f97316',borderRadius:4,stack:'exp'},
+   {type:'bar',label:'Soliqlar',data:cv(DD.pnl.tax),backgroundColor:'#8a9a92',borderRadius:4,stack:'exp'}
+  ]:[
+   {type:'line',label:`Daromad (${tr(selDir)})`,data:cvCut(DD.rev[selDir]),borderColor:'#14b8a6',backgroundColor:'#14b8a6',tension:.3,pointRadius:3,spanGaps:false},
+   {type:'bar',label:'Sebestoimost',data:cv(DD.cost[selDir]),backgroundColor:'#2563eb',borderRadius:4,stack:'exp'},
+   {type:'bar',label:'Boshqa xarajatlar',data:cv((DD.totExp[selDir]||[]).map((v,i)=>Math.max(0,n(v)-n(DD.cost[selDir]&&DD.cost[selDir][i])))),backgroundColor:'#f97316',borderRadius:4,stack:'exp'}
+  ];
   charts.c_mix=new Chart($('c_mix'),{
-   data:{
-    labels,
-    datasets:[
-     {type:'line',label:'Daromad',data:cvCut(DD.pnl.rev),borderColor:'#14b8a6',backgroundColor:'#14b8a6',tension:.3,pointRadius:3,spanGaps:false},
-     {type:'bar',label:'Sebestoimost',data:cv(DD.pnl.cogs),backgroundColor:'#2563eb',borderRadius:4,stack:'exp'},
-     {type:'bar',label:'Davr xarajatlari',data:cv(DD.pnl.period),backgroundColor:'#f97316',borderRadius:4,stack:'exp'},
-     {type:'bar',label:'Soliqlar',data:cv(DD.pnl.tax),backgroundColor:'#8a9a92',borderRadius:4,stack:'exp'}
-    ]
-   },
+   data:{labels,datasets:mixDatasets},
    options:{scales:{x:{stacked:true},y:{stacked:false,ticks:{callback:v=>fmt(v)}}},plugins:{legend:{position:'bottom'}}}
   });
  }
 
+ // 4) Unit Economica (3 ta grafik) — tanlangan yo'nalish kartasi yorqin ajralib turadi
  const isUzs=getCurr()==='UZS';
  const lblCol=isLight?'#1f2937':'#e7ece9';
  const fmtUnitLbl=v=>isUzs
@@ -2458,11 +2500,18 @@ function drawCharts(){
  };
 
  [
-  ['cu1','Дробление','#4472c4'],
-  ['cu2','Пробирный анализ','#4472c4'],
-  ['cu3','ICP-OES анализ','#4472c4']
+  ['cu1','Дробление','#3b82f6'],
+  ['cu2','Пробирный анализ','#f97316'],
+  ['cu3','ICP-OES анализ','#14b8a6']
  ].forEach(([id,key,col])=>{
   if($(id)){
+   const active=isAllDir||selDir===key;
+   const lineCol=active?(isAllDir?'#4472c4':col):'rgba(138,154,146,.35)';
+   const card=$(id).closest('.bi-card');
+   if(card){
+    card.style.borderColor=(!isAllDir&&active)?col:'';
+    card.style.opacity=active?'1':'0.45';
+   }
    const raw=cv(DD.unitCost[key]).map(v=>(v&&v>0)?v:null);
    const valid=raw.filter(v=>v!==null);
    const minV=valid.length?Math.min(...valid):0;
@@ -2474,8 +2523,8 @@ function drawCharts(){
      labels,
      datasets:[{
       data:raw,
-      borderColor:col,
-      backgroundColor:col,
+      borderColor:lineCol,
+      backgroundColor:lineCol,
       borderWidth:3,
       tension:0,
       fill:false,
@@ -2504,7 +2553,6 @@ function drawCharts(){
   }
  });
 }
-
 // ============ QIDIRUV VA EKSPORT ============
 function filterRows(){const q=$('q').value.toLowerCase();document.querySelectorAll('#tb tr').forEach(r=>r.classList.toggle('hid',q&&!r.textContent.toLowerCase().includes(q)))}
 function exportTab(){
@@ -3027,6 +3075,51 @@ function cfOpsExport(){
  XLSX.utils.book_append_sheet(wb2,XLSX.utils.json_to_sheet(rows),'CF_Operatsiyalar');
  XLSX.writeFile(wb2,`cf_${String(d.p.sap||d.p.name||'ops').replace(/[^\wЀ-ӿ]+/g,'_').slice(0,35)}.xlsx`);
 }
+// ============ BALANS (BS) -> MANBA SAHIFASIGA O'TISH ============
+const BS_DRILL={
+ '140':{tab:'inv'},'150':{tab:'inv'},'160':{tab:'inv'},
+ '220':{tab:'dtkt',nz:'dt'},
+ '230':{tab:'dtkt',nz:'dt',cats:['Реализация (mijozlar)']},
+ '240':{tab:'dtkt',nz:'dt',cats:['Intercompany']},
+ '250':{tab:'dtkt',nz:'dt',cats:['Intercompany']},
+ '260':{tab:'dtkt',nz:'dt',cats:['Поставщики местный','Поставщики импорт']},
+ '280':{tab:'dtkt',nz:'dt',cats:['Прочее']},
+ '290':{tab:'dtkt',nz:'dt',cats:['Налоги']},
+ '300':{tab:'dtkt',nz:'dt',cats:['Налоги']},
+ '320':{tab:'dtkt',nz:'dt',cats:['Прочее']},
+ '330':{tab:'ost'},'340':{tab:'ost'},'360':{tab:'ost'},'370':{tab:'ost'},'390':{tab:'ost'},
+ '650':{tab:'pnl'},
+ '600':{tab:'dtkt',nz:'kt'},
+ '610':{tab:'dtkt',nz:'kt',cats:['Поставщики местный','Поставщики импорт']},
+ '620':{tab:'dtkt',nz:'kt',cats:['Intercompany']},
+ '630':{tab:'dtkt',nz:'kt',cats:['Реализация (mijozlar)']},
+ '640':{tab:'dtkt',nz:'kt',cats:['Налоги']},
+ '670':{tab:'dtkt',nz:'kt',cats:['Прочее']},
+ '680':{tab:'dtkt',nz:'kt',cats:['Прочее']},
+ '690':{tab:'dtkt',nz:'kt',cats:['Прочее']},
+ '740':{tab:'dtkt',nz:'kt'}
+};
+function bsHasDrill(code){return Boolean(BS_DRILL[String(code||'').trim()]);}
+function bsDrill(code,y,m0){
+ const cfg=BS_DRILL[String(code||'').trim()];if(!cfg)return;
+ if(cfg.tab==='inv'){
+  window.invYear=y;window.invMonth=m0;window.invMode='one';
+  go('inv');return;
+ }
+ if(cfg.tab==='dtkt'){
+  window.dtktYear=y;window.dtktMonth=m0;window.dtktMode='panel';window.dtktNz=cfg.nz||'nz';
+  window.dtktCats={};
+  if(cfg.cats&&cfg.cats.length){
+   DTKT_GROUPS.forEach(g=>{window.dtktCats[g]=cfg.cats.includes(g);});
+  }
+  go('dtkt');return;
+ }
+ if(cfg.tab==='pnl'){
+  window.pnlMode='one';window.pnlMonth=m0;
+  go('pnl');return;
+ }
+ go(cfg.tab);
+}
 function dtktDetail(idx){
  const d=M&&M.dtkt&&M.dtkt[idx];if(!d)return;
  window.dtktSel=cpKey(d.sap,d.name);window.dtktSrc='all';window.dtktAll=false;window.dtktFrom=window.dtktTo=null;window.dtktMode='card';
@@ -3046,7 +3139,7 @@ function debtModal(){openModal(`<h3 class="font-semibold text-lg">Qarz qo'shish<
 async function saveDebt(){if(!$('d-name').value)return alert('Kontragent nomini kiriting');const e=(await sb.from('counterparties_debt').insert([{company_id:cid,name:$('d-name').value,sap_code:$('d-sap').value,type:$('d-type').value,amount:n($('d-amt').value),due_date:$('d-due').value||null}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompany()}
 async function delDebt(id){if(!confirm("Bu qarz o'chirilsinmi?"))return;const {error}=await sb.from('counterparties_debt').delete().eq('id',id);if(error)return alert('Qarzni o\'chirishda xatolik: '+error.message);await loadCompany()}
 function newCompany(){openModal(`<h3 class="font-semibold text-lg">Yangi kompaniya</h3>${f('c-name','Kompaniya nomi')}${foot('saveCompany()')}`)}
-async function saveCompany(){const v=$('c-name').value.trim();if(!v)return alert('Nomni kiriting');const e=(await sb.from('companies').insert([{name:v,user_id:user.id}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompanies(cid)}
+async function saveCompany(){const v=$('c-name').value.trim();if(!v)return alert('Nomni kiriting');const e=(await sb.fro('companies').insert([{name:v,user_id:user.id}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompanies(cid)}
 async function renameCompany(){const c=companies.find(x=>String(x.id)===String(cid));const v=prompt('Yangi nom:',c?c.name:'');if(!v||!v.trim())return;const e=(await sb.from('companies').update({name:v.trim()}).eq('id',cid)).error;if(e)return alert('Xatolik: '+e.message);loadCompanies(cid)}
 </script>
 </body>
