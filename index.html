@@ -127,6 +127,13 @@ body{font-size:12.5px}
       <div id="file-status" class="mu text-xs -mt-2">Fayl yuklanmagan</div>
       <nav id="nav" class="space-y-1"></nav>
     </div>
+    <div id="last-login-box" class="mt-4 p-2.5 rounded-lg text-xs cursor-pointer" style="background:var(--panel);border:1px solid var(--line)" onclick="openLoginHistory()" title="Barcha kirishlar tarixini ko'rish">
+      <div class="flex items-center justify-between mu mb-1">
+        <span><i class="fa-solid fa-clock-rotate-left mr-1" style="color:var(--gold)"></i>Oxirgi kirish</span>
+        <span style="color:var(--gold)">Tarix ›</span>
+      </div>
+      <div id="last-login-info" class="text-[11px] mu">Yuklanmoqda...</div>
+    </div>
     <div class="flex items-center justify-between text-xs mu pt-4 mt-4" style="border-top:1px solid var(--line)">
       <span id="user" class="truncate"></span>
       <button onclick="sb.auth.signOut()" title="Chiqish" class="neg"><i class="fa-solid fa-right-from-bracket"></i></button>
@@ -136,6 +143,10 @@ body{font-size:12.5px}
     <div class="flex flex-wrap gap-3 items-center justify-between mb-5">
       <div><h2 id="title" class="text-xl font-semibold"></h2><div id="subtitle" class="mu text-sm"></div></div>
       <div class="flex gap-2 items-center">
+        <button type="button" id="top-login-btn" class="btn2 flex items-center gap-2 text-xs whitespace-nowrap" style="border:1px solid var(--line)" onclick="openLoginHistory()" title="Kirishlar tarixini ko'rish">
+          <i class="fa-solid fa-clock-rotate-left" style="color:var(--gold)"></i>
+          <span id="top-login-info">Tarix</span>
+        </button>
         <input id="q" oninput="filterRows()" placeholder="Qidirish..." class="inp" style="width:200px">
         <button class="btn2" onclick="exportTab()"><i class="fa-solid fa-download mr-1"></i> Excel</button>
       </div>
@@ -245,8 +256,8 @@ $('auth-form').onsubmit=async e=>{e.preventDefault();const m=$('auth-msg');m.cla
  const r=authMode==='login'?await sb.auth.signInWithPassword(a):await sb.auth.signUp(a);
  if(r.error){m.textContent='Xatolik: '+r.error.message;m.className='p-3 rounded-lg text-sm neg';m.style.background='#2a1519'}
  else if(authMode==='signup'){m.textContent='Hisob yaratildi. Endi kiring.';m.className='p-3 rounded-lg text-sm pos';m.style.background='#12251a';$('auth-toggle').click()}};
-sb.auth.onAuthStateChange((_,s)=>{
- if(s){const isNew=!user||user.id!==s.user.id;user=s.user;$('user').textContent=user.email;$('auth').classList.add('hid');$('app').classList.remove('hid');if(isNew)init()}
+sb.auth.onAuthStateChange((ev,s)=>{
+ if(s){const isNew=!user||user.id!==s.user.id;user=s.user;$('user').textContent=user.email;$('auth').classList.add('hid');$('app').classList.remove('hid');if(isNew){init();logUserLogin(s.user,ev)}}
  else{user=null;M=null;tx=[];debts=[];cid=null;companies=[];$('auth').classList.remove('hid');$('app').classList.add('hid')}});
 
 // ============ BOSHLASH ============
@@ -3138,8 +3149,96 @@ async function clearTx(){if(!confirm("Qo'lda kiritilgan barcha qoldiqlar o'chiri
 function debtModal(){openModal(`<h3 class="font-semibold text-lg">Qarz qo'shish</h3>${f('d-name','Kontragent nomi')}${f('d-sap','SAP kod')}<select id="d-type" class="inp"><option value="DEBTOR">Debitor (bizga qarz)</option><option value="CREDITOR">Kreditor (bizning qarz)</option></select>${f('d-amt','Summa','number')}${f('d-due','','date')}${foot('saveDebt()')}`)}
 async function saveDebt(){if(!$('d-name').value)return alert('Kontragent nomini kiriting');const e=(await sb.from('counterparties_debt').insert([{company_id:cid,name:$('d-name').value,sap_code:$('d-sap').value,type:$('d-type').value,amount:n($('d-amt').value),due_date:$('d-due').value||null}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompany()}
 async function delDebt(id){if(!confirm("Bu qarz o'chirilsinmi?"))return;const {error}=await sb.from('counterparties_debt').delete().eq('id',id);if(error)return alert('Qarzni o\'chirishda xatolik: '+error.message);await loadCompany()}
+// ============ KIRISHLAR TARIXI (LOGIN LOGS) ============
+let loginLogs=[];
+function detectDevice(){
+ const ua=navigator.userAgent||'';
+ const dev=/Mobi|Android|iPhone|iPad/i.test(ua)?'Telefon':'Kompyuter';
+ const br=/Edg/i.test(ua)?'Edge':/Chrome/i.test(ua)?'Chrome':/Safari/i.test(ua)?'Safari':/Firefox/i.test(ua)?'Firefox':'Brauzer';
+ return `${dev} (${br})`;
+}
+function fmtLogDT(iso){
+ const d=new Date(iso);
+ if(isNaN(d))return{date:'—',day:'',time:''};
+ const p=x=>String(x).padStart(2,'0');
+ const days=['Yak','Dush','Sesh','Chor','Pay','Jum','Shan'];
+ const t=new Date(d.toLocaleString('en-US',{timeZone:'Asia/Tashkent'}));
+ return{
+  date:`${p(t.getDate())}.${p(t.getMonth()+1)}.${t.getFullYear()}`,
+  day:days[t.getDay()],
+  time:`${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`
+ };
+}
+async function logUserLogin(u,ev){
+ if(!u)return;
+ const k='fc_logged_v2_'+u.id;
+ if(ev==='SIGNED_IN'||!sessionStorage.getItem(k)){
+  const r=await sb.from('login_logs').insert([{user_id:u.id,email:u.email,device:detectDevice()}]);
+  if(r.error){
+   console.error('Login log yozilmadi:',r.error);
+   const box=$('last-login-info');
+   if(box)box.innerHTML='<span class="neg">Yozishda xato: '+esc(r.error.message)+'</span>';
+  }else{
+   sessionStorage.setItem(k,'1');
+  }
+ }
+ await loadLoginLogs();
+}
+async function loadLoginLogs(){
+ const box=$('last-login-info'), topBox=$('top-login-info');
+ try{
+  const r=await sb.from('login_logs').select('*').order('logged_in_at',{ascending:false}).limit(100);
+  if(r.error)throw r.error;
+  loginLogs=r.data||[];
+  if(!loginLogs.length){
+   if(box)box.textContent="Hali kirishlar yo'q";
+   if(topBox)topBox.textContent="Tarix (bo'sh)";
+   return;
+  }
+  const last=loginLogs[0],dt=fmtLogDT(last.logged_in_at);
+  if(box)box.innerHTML=`<div class="font-medium truncate" style="color:var(--tx)">${esc(last.email)}</div>
+   <div class="mu mt-0.5">${dt.date} (${dt.day}) • <b>${dt.time}</b></div>`;
+  if(topBox)topBox.textContent='Tarix';
+ }catch(e){
+  console.error('Login log yuklanmadi:',e);
+  if(box)box.innerHTML='<span class="neg">login_logs jadvali topilmadi</span>';
+  if(topBox)topBox.textContent='Tarix (xato)';
+ }
+}
+async function openLoginHistory(){
+ await loadLoginLogs();
+ const rows=loginLogs.length?loginLogs.map((l,i)=>{
+  const dt=fmtLogDT(l.logged_in_at);
+  return `<tr>
+   <td class="mu text-xs">${i+1}</td>
+   <td class="font-medium">${esc(l.email)}</td>
+   <td style="white-space:nowrap">${dt.date} <span class="mu text-xs">(${dt.day})</span></td>
+   <td class="num font-semibold" style="color:var(--gold);white-space:nowrap">${dt.time}</td>
+   <td class="mu text-xs">${esc(l.device||'—')}</td>
+  </tr>`;
+ }).join(''):`<tr><td colspan="5" class="text-center mu py-6">Kirishlar tarixi bo'sh</td></tr>`;
+ openModal(`
+  <div class="flex items-center justify-between gap-2">
+   <div>
+    <h3 class="font-semibold text-lg"><i class="fa-solid fa-clock-rotate-left mr-2" style="color:var(--gold)"></i>Kirishlar tarixi</h3>
+    <div class="mu text-xs">Oxirgi ${loginLogs.length} ta kirish (Toshkent vaqti bilan)</div>
+   </div>
+   <div class="flex gap-2">
+    <button type="button" class="btn2 text-xs" onclick="openLoginHistory()">Yangilash</button>
+    <button type="button" class="btn2 text-xs" onclick="closeModal()">Yopish</button>
+   </div>
+  </div>
+  <div class="overflow-y-auto" style="max-height:60vh">
+   <table class="w-full text-sm">
+    <thead><tr><th>#</th><th>Foydalanuvchi</th><th>Sana (Kun)</th><th class="num">Soat</th><th>Qurilma</th></tr></thead>
+    <tbody>${rows}</tbody>
+   </table>
+  </div>
+ `);
+ $('modal-body').style.maxWidth='720px';
+}
 function newCompany(){openModal(`<h3 class="font-semibold text-lg">Yangi kompaniya</h3>${f('c-name','Kompaniya nomi')}${foot('saveCompany()')}`)}
-async function saveCompany(){const v=$('c-name').value.trim();if(!v)return alert('Nomni kiriting');const e=(await sb.fro('companies').insert([{name:v,user_id:user.id}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompanies(cid)}
+async function saveCompany(){const v=$('c-name').value.trim();if(!v)return alert('Nomni kiriting');const e=(await sb.from('companies').insert([{name:v,user_id:user.id}])).error;if(e)return alert('Xatolik: '+e.message);closeModal();loadCompanies(cid)}
 async function renameCompany(){const c=companies.find(x=>String(x.id)===String(cid));const v=prompt('Yangi nom:',c?c.name:'');if(!v||!v.trim())return;const e=(await sb.from('companies').update({name:v.trim()}).eq('id',cid)).error;if(e)return alert('Xatolik: '+e.message);loadCompanies(cid)}
 </script>
 </body>
