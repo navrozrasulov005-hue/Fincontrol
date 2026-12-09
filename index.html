@@ -605,7 +605,8 @@ function parseMaster(wb,map){
     if(!x)return;
     const a0=String(x[sapIdx]??'').trim(),nm=String(x[nmIdx]??'').trim();
     if(/^остаток на конец/i.test(a0)){months.forEach((mo,k)=>endSum[k]+=n(x[mo.idx]));return}
-    if(/^(остаток на начало|приход|списание)/i.test(a0))return;
+   
+ if(/^(остаток на начало|приход|списание)/i.test(a0))return;
     if(a0&&!nm&&!/^\d+$/.test(a0)){dept=a0;return}
     if(!nm||/^izoh|^jami/i.test(nm))return;
     const ms=months.map(mo=>{const v=n(x[mo.idx]);return{y:mo.y,m:mo.m,ym:mo.ym,label:mo.label,qty:0,price:0,sum:Math.abs(v)<1e-6?0:v}});
