@@ -333,11 +333,27 @@ async function loadCompany(){
 }
 // Har bir shablon (GR / RG) uchun alohida saqlangan oxirgi faylni yuklaydi
 const snapProf=d=>(d&&d.profile&&PROFILES[d.profile])?d.profile:'golden_result';
+function fmtUploadDT(iso){
+ const d=new Date(iso);
+ if(isNaN(d))return{date:String(iso||'—'),day:'',time:'',short:String(iso||'')};
+ const p=x=>String(x).padStart(2,'0');
+ const days=['Yak','Dush','Sesh','Chor','Pay','Jum','Shan'];
+ const t=new Date(d.toLocaleString('en-US',{timeZone:'Asia/Tashkent'}));
+ const date=`${p(t.getDate())}.${p(t.getMonth()+1)}.${t.getFullYear()}`;
+ const time=`${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`;
+ return{
+  date,
+  day:days[t.getDay()],
+  time,
+  short:`${p(t.getDate())}/${p(t.getMonth()+1)}/${t.getFullYear()} ${p(t.getHours())}:${p(t.getMinutes())}`
+ };
+}
 function setFileStatus(file,when,prof){
  const P=PROFILES[prof]||PROFILES.golden_result;
- $('file-status').innerHTML=`<span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1" style="background:var(--gold);color:#17130a">${esc(P.short)}</span>Saqlangan: ${esc(file)}`+(when?`<div class="text-[11px] pos mt-0.5">yangilangan ${esc(when)}</div>`:'');
+ $('file-status').innerHTML=`<span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1" style="background:var(--gold);color:#17130a">${esc(P.short)}</span>Saqlangan: ${esc(file)}`
+  +(when?`<div onclick="openUploadHistory()" title="Yuklangan fayllar tarixini ko'rish" class="text-[11px] pos mt-0.5 cursor-pointer hover:underline inline-flex items-center gap-1"><i class="fa-solid fa-clock-rotate-left text-[10px]"></i><span>yangilangan ${esc(when)}</span><span>›</span></div>`:'');
 }
-function fmtWhen(iso){const d=new Date(iso);if(isNaN(d))return String(iso||'');const p=x=>String(x).padStart(2,'0');return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`}
+function fmtWhen(iso){return fmtUploadDT(iso).short;}
 async function loadSnapshot(){
  const prof=PROFILES[$('profile').value]?$('profile').value:'golden_result';
  M=null;window._cpIdx=null;
@@ -778,11 +794,15 @@ function parseMaster(wb,map){
 }
 async function uploadMaster(ev){
  const f=ev.target.files[0];if(!f)return;
+ $('file-status').textContent='Fayl o\'qilmoqda...';
  const buf=await f.arrayBuffer();
  try{
   const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
   parseAndReport(wb,f.name,PROFILES[$('profile').value]?$('profile').value:'golden_result');
- }catch(e){alert("Excel o'qishda xatolik: "+e.message)}
+ }catch(e){
+  $('file-status').textContent='Fayl o\'qishda xatolik';
+  alert("Excel o'qishda xatolik: "+e.message);
+ }
  ev.target.value='';
 }
 function parseAndReport(wb,file,prof){
@@ -792,7 +812,6 @@ function parseAndReport(wb,file,prof){
  window._pendingWb={wb,file};
  showReport(res,file,()=>commit(res.data,file,prof),{prof,det});
 }
-// Hisobotdagi tugma: faylni boshqa shablon bilan qayta o'qish
 function reparseAs(prof){
  const p=window._pendingWb;if(!p||!PROFILES[prof])return;
  $('profile').value=prof;localStorage.setItem('fc_profile_'+cid,prof);
@@ -813,7 +832,13 @@ function showReport(res,file,ok,info){
  <table class="w-full text-sm"><thead><tr><th>Varaq</th><th class="num">Qator</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table>${c}
  ${bad?'<div class="neg text-sm">Ba\'zi varaqlar o\'qilmadi. Excel tuzilmasi shablondan farq qilsa, sozlamalar (BASE) dagi ustun raqamlarini tekshiring.</div>':''}
  <div class="flex justify-end gap-2"><button class="btn2" onclick="closeModal()">Bekor qilish</button><button class="btn" id="commit-btn">Tasdiqlash va saqlash</button></div>`;
- $('modal').classList.remove('hid');$('commit-btn').onclick=()=>{closeModal();ok()};
+ $('modal').classList.remove('hid');
+ $('commit-btn').onclick=async()=>{
+  const btn=$('commit-btn');
+  if(btn){btn.disabled=true;btn.textContent='Saqlanmoqda...';}
+  closeModal();
+  await ok();
+ };
 }
 function nowStamp(){
  const d=new Date();
@@ -821,19 +846,96 @@ function nowStamp(){
  return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 async function commit(data,file,prof){
+ const targetCid=cid;
  prof=PROFILES[prof]?prof:snapProf(data);
  data.profile=prof;
- const updatedAt=nowStamp();
+ data.uploadedBy=(user&&user.email)||'';
+ const nowIso=new Date().toISOString();
+ const updatedAt=fmtUploadDT(nowIso).short;
  window._pendingWb=null;
- // Yuklangan fayl shabloni hozir tanlangan shablon bo'ladi
- if($('profile').value!==prof){$('profile').value=prof;localStorage.setItem('fc_profile_'+cid,prof)}
+ if($('profile').value!==prof){$('profile').value=prof;localStorage.setItem('fc_profile_'+targetCid,prof)}
  M=data;window._cpIdx=null;
+ window.salesYear=window.salesMonth=window.salesFirma=window.salesKontr=null;
+ window.dtktYear=window.dtktMonth=window.bsYear=window.bsMonth=window.costYear=window.costMonth=window.invYear=window.invMonth=window.dashYear=window.dashMonth=window.cfMonth=null;
  setFileStatus(file,updatedAt,prof);
- try{localStorage.setItem('fc_master_'+cid+'_'+prof,JSON.stringify({file,data,updatedAt}))}catch(e){}
- {const {error}=await sb.from('master_snapshots').insert([{company_id:cid,file_name:file,data}]);if(error){$('file-status').textContent='Faqat shu brauzerda saqlandi (server xatosi)';alert('Serverga saqlanmadi: '+error.message)}}
- go(tab);
+
+ const lsKey='fc_master_'+targetCid+'_'+prof;
+ localStorage.removeItem(lsKey);
+ localStorage.removeItem('fc_master_'+targetCid);
+ try{
+  localStorage.setItem(lsKey,JSON.stringify({file,data,updatedAt}));
+ }catch(e){
+  try{
+   const slim={...data,ops:[]};
+   localStorage.setItem(lsKey,JSON.stringify({file,data:slim,updatedAt}));
+  }catch(e2){}
+ }
+ try{
+  const hKey='fc_up_hist_'+targetCid;
+  const prev=JSON.parse(localStorage.getItem(hKey)||'[]');
+  prev.unshift({file_name:file,created_at:nowIso,prof,by:data.uploadedBy});
+  localStorage.setItem(hKey,JSON.stringify(prev.slice(0,50)));
+ }catch(e){}
+
+ const {error}=await sb.from('master_snapshots').insert([{company_id:targetCid,file_name:file,data}]);
+ if(error){
+  $('file-status').innerHTML=`<span class="neg">Serverga saqlanmadi: ${esc(error.message)}</span>`;
+  alert('Serverga saqlanmadi: '+error.message);
+ }
+ if(String(cid)===String(targetCid))go(tab);
 }
 
+async function openUploadHistory(){
+ const compObj=companies.find(x=>String(x.id)===String(cid));
+ const compName=compObj?compObj.name:'';
+ openModal(`<div class="py-6 text-center mu"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Fayl yuklashlar tarixi yuklanmoqda...</div>`);
+ let list=[];
+ try{
+  const r=await sb.from('master_snapshots')
+   .select('id,file_name,created_at,prof:data->>profile,by:data->>uploadedBy')
+   .eq('company_id',cid)
+   .order('created_at',{ascending:false})
+   .limit(100);
+  if(r.error)throw r.error;
+  list=r.data||[];
+ }catch(e){
+  try{list=JSON.parse(localStorage.getItem('fc_up_hist_'+cid)||'[]');}catch(e2){}
+ }
+
+ const rows=list.length?list.map((item,i)=>{
+  const dt=fmtUploadDT(item.created_at);
+  const pKey=(item.prof&&PROFILES[item.prof])?item.prof:'golden_result';
+  const pShort=PROFILES[pKey].short;
+  return `<tr>
+   <td class="mu text-xs">${i+1}</td>
+   <td><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="background:${pKey==='rock_geo'?'rgba(59,130,246,.22);color:#60a5fa':'rgba(212,166,58,.22);color:var(--gold)'}">${esc(pShort)}</span></td>
+   <td class="font-medium">${esc(item.file_name||'—')}</td>
+   <td style="white-space:nowrap">${esc(dt.date)} ${dt.day?`<span class="mu text-xs">(${esc(dt.day)})</span>`:''}</td>
+   <td class="num font-semibold" style="color:var(--gold);white-space:nowrap">${esc(dt.time||'—')}</td>
+   <td class="mu text-xs">${esc(item.by||'—')}</td>
+  </tr>`;
+ }).join(''):`<tr><td colspan="6" class="text-center mu py-6">Hali fayl yuklanmagan</td></tr>`;
+
+ openModal(`
+  <div class="flex items-center justify-between gap-2">
+   <div>
+    <h3 class="font-semibold text-lg"><i class="fa-solid fa-file-excel mr-2" style="color:var(--pos)"></i>Fayl yuklashlar tarixi (${esc(compName)})</h3>
+    <div class="mu text-xs">Jami ${list.length} ta yuklash (Toshkent vaqti bilan)</div>
+   </div>
+   <div class="flex gap-2">
+    <button type="button" class="btn2 text-xs" onclick="openUploadHistory()">Yangilash</button>
+    <button type="button" class="btn2 text-xs" onclick="closeModal()">Yopish</button>
+   </div>
+  </div>
+  <div class="overflow-y-auto" style="max-height:60vh">
+   <table class="w-full text-sm">
+    <thead><tr><th>#</th><th>Shablon</th><th>Fayl nomi</th><th>Sana (Kun)</th><th class="num">Soat</th><th>Yuklagan</th></tr></thead>
+    <tbody>${rows}</tbody>
+   </table>
+  </div>
+ `);
+ $('modal-body').style.maxWidth='780px';
+}
 // ============ KALENDAR VA YORDAMCHILAR ============
 function getYears(extra){
  const ys=new Set([2026,2027,...(extra||[])]);
@@ -2168,7 +2270,7 @@ pnl(){
 
  const revRow=dispRows.find(r=>/чистая выручка|выручка от реализац|жами даромад|даромад/i.test(String(r.name||'')));
  const revArr=revRow?(revRow.v||[]):[];
- const isMain=s=>/^(чистая выручка|себестоимость|расходы периода|расходы по финансовой|налоги$|долг\/предоплата|жами даромад|жами таннарх|маржа|йўл киро|жами харажатлар|накладной харажат)/i.test(s);
+ const isMain=s=>/^(чистая выручка|себестоимость|расходы периода|расходы по финансовой|курсовая разница|(dt|дт)\s*\/\s*(kt|кт)[\s-]*курсов|налоги$|долг\/предоплата|жами даромад|жами таннарх|маржа|йўл киро|жами харажатлар|накладной харажат)/i.test(s);
  const isSub=s=>/^(валовая прибыль|прибыль \(убыток\) от основной|прибыль \(убыток\) до уплаты|чистая прибыль|маржа$)/i.test(s);
  const mIdx=mi>=0?Math.min(mi,mHeads.length-1):-1;
 
