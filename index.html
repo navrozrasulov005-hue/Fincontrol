@@ -175,7 +175,55 @@ const BASE={
  cf:{sheet:'CF'},
  inv:{sheet:'Inventory',skip:5,sap:1,name:2,qty:5,p:6,su:8,sz:9,inq:10}
 };
-const PROFILES={golden_result:{label:'GR (standart mapping)',map:BASE},rock_geo:{label:'RG (standart mapping — tekshirilmagan)',map:JSON.parse(JSON.stringify(BASE))}};
+// === RG (Rock Geo) shabloni: "Balans RG" Excel tuzilmasi ===
+// Farqlar: Sales'da yo'nalish ustuni yo'q (Услуги = yo'nalish), DT-KT oyma-oy'da har oy uchun Дт/Кт yonma-yon,
+// Inventory oyma-oy'da faqat summa ($) ustuni, Остатки varag'i B ustundan boshlanadi, P&L'da oldingi yil (Dek) ustuni bor.
+const RG_MAP=JSON.parse(JSON.stringify(BASE));
+RG_MAP.kind='rg';
+RG_MAP.ost={sheet:'Остатки',anchor:'Наименование банка',months:['Yan','Fev','Mar','Apr','May','Iyun','Iyul','Avg','Sen','Okt','Noy','Dek']};
+RG_MAP.sales={sheet:'Sales',skip:21,m:0,date:1,firma:2,sap:3,kontr:4,grp:5,srv:5,qty:6,rate:7,pUzs:8,pUsd:9,sUzs:10,sUsd:11,nUzs:12,nUsd:13,tUzs:14,tUsd:15};
+RG_MAP.cost.colNames=['Infill drilling','RC drilling','Blasting'];
+RG_MAP.cost.qtyRe='количество анализов|бурение|взрыв';
+RG_MAP.dtkt={sheet:'DT-KT oyma-oy',pairs:true};
+RG_MAP.invOyma={sheet:'Inventory oyma-oy',single:true};
+RG_MAP.inv.blocks=true;
+RG_MAP.pnl.dropPrevYear=true;
+
+const GR_DIRS=[
+ {key:'Дробление',label:'Дробление',costIdx:1,color:'#3b82f6',code:'PREP-01',re:/^prep-01$|^дробление$/i},
+ {key:'Пробирный анализ',label:'Пробирный анализ',costIdx:2,color:'#f97316',code:'FA_AU_AAS',re:/^fa_au_aas$|^пробирный анализ$/i},
+ {key:'ICP-OES анализ',label:'ICP-OES анализ',costIdx:3,color:'#14b8a6',code:'MULTI_ICP_OES',re:/^multi_icp_oes$|^icp-oes/i},
+ {key:'Прочие',label:'Прочие',costIdx:0,color:'#a855f7'}
+];
+const RG_DIRS=[
+ {key:'Infill drilling',label:'Infill drilling',costIdx:1,color:'#3b82f6',code:'INFILL',re:/^infill\s*drilling$/i},
+ {key:'RC drilling',label:'RC drilling',costIdx:2,color:'#f97316',code:'RC',re:/^rc\s*drilling$/i},
+ {key:'Blasting',label:'Blasting',costIdx:3,color:'#14b8a6',code:'BLAST',re:/^blasting$/i}
+];
+const PROFILES={
+ golden_result:{label:'GR — Golden Result shabloni',short:'GR',map:BASE,dirs:GR_DIRS,otherDir:'Прочие',
+  months:[4,5,6,7,8,9,10,11,12],
+  lbl:{qty:'Количество анализов',unit:'Себестоимость услуг ($ / analiz)',grand:'Себестоимость анализов за единицу ($ / analiz)',unitShort:'dona'},
+  adminRe:/административные расходы/i,
+  costBreak:[['TOPFIN RESULT',['PR37']],['Ish haqi va soliqlar',['S001','S002','PR13'],/налоги от фот/i],['Materiallar, zapchast',['PR4','PR5','PR7']],['Ovqatlanish',['PR14']],['Transport xarajatlari',['PR9','PR19']],['Ijara (maydon)',['PR3']],['Texnika ijarasi',['PR6']],["Yoqilg'i",['PR16']],['Kimyoviy moddalar',['PR17']]]},
+ rock_geo:{label:'RG — Rock Geo (Balans RG shabloni)',short:'RG',map:RG_MAP,dirs:RG_DIRS,otherDir:null,
+  months:null, // ma'lumotli birinchi oydan dekabrgacha avtomatik
+  lbl:{qty:'Hajm: burg\'ulash (m) / portlatish (m³)',unit:'Себестоимость услуг ($ / ед.)',grand:'Себестоимость за единицу ($ / ед.)',unitShort:'birlik'},
+  adminRe:/^расходы периода/i,
+  costBreak:[['Usluga: Topfin',['PR37']],['Usluga: Volima',['PR38']],['Usluga: Qizilqum',['PR39']],['Usluga: Minex',['PR40']],['Ish haqi va soliqlar',['S001','S002','PR13'],/налоги от фот/i],['Materiallar, zapchast',['PR4','PR5','PR7','PR12']],['Texnika ijarasi',['PR6']],['Ovqatlanish',['PR14']],["Yoqilg'i",['PR16']],['OREAS (etalon)',['PR17']],['Transport xarajatlari',['PR9','PR19']],['Ijara (maydon)',['PR3']],['Boshqa (suv, xo\'jalik, boshqa)',['PR2','PR15','PR20']]]}
+};
+// Joriy ma'lumot (M) qaysi shablon bilan o'qilgan bo'lsa, o'sha profil; aks holda tanlangan profil
+function curProfKey(){const k=(M&&M.profile)||(document.getElementById('profile')&&document.getElementById('profile').value)||'golden_result';return PROFILES[k]?k:'golden_result'}
+function curProf(){return PROFILES[curProfKey()]}
+// Excel tuzilmasidan shablonni taxmin qilish (RG belgilari)
+function detectProfile(wb){
+ let score=0;
+ const s=wb.Sheets['Sales']&&XLSX.utils.sheet_to_json(wb.Sheets['Sales'],{header:1,defval:''});
+ if(s){const h=s.find(x=>x&&String(x[0]||'').trim()==='№'&&String(x[1]||'').trim()==='Дата');if(h&&/услуг/i.test(String(h[5]||''))&&/кол/i.test(String(h[6]||'')))score+=2;}
+ const d=wb.Sheets['DT-KT oyma-oy']&&XLSX.utils.sheet_to_json(wb.Sheets['DT-KT oyma-oy'],{header:1,defval:''});
+ if(d){const i=d.findIndex(x=>x&&x.some(c=>String(c||'').trim()==='SAP code'));if(i>=0&&d[i+1]&&d[i+1].filter(c=>/^дт$/i.test(String(c||'').trim())).length>=3&&d[i+1].filter(c=>/^кт$/i.test(String(c||'').trim())).length>=3)score++;}
+ return score>=2?'rock_geo':'golden_result';
+}
 
 const DTKT_GROUPS=['Реализация (mijozlar)','Поставщики местный','Поставщики импорт','Прочее','Intercompany','Налоги'];
 const TABS=[
@@ -276,23 +324,74 @@ async function loadCompanies(keep){
 }
 async function loadCompany(){
  $('profile').value=localStorage.getItem('fc_profile_'+cid)||'golden_result';
+ if(!$('profile').value)$('profile').value='golden_result';
  const [a,b]=await Promise.all([sb.from('transactions').select('*').eq('company_id',cid).order('date',{ascending:false}),sb.from('counterparties_debt').select('*').eq('company_id',cid)]);
  if(a.error||b.error){alert('Ma\'lumotlarni yuklashda xatolik: '+(a.error||b.error).message);return}
  tx=a.data||[];debts=b.data||[];
- M=null;$('file-status').textContent='Fayl yuklanmagan';
- try{const s=await sb.from('master_snapshots').select('data,file_name').eq('company_id',cid).order('created_at',{ascending:false}).limit(1);
-  if(s.error)throw s.error;
-  if(s.data&&s.data[0]){M=s.data[0].data;$('file-status').textContent='Saqlangan: '+s.data[0].file_name}}catch(e){console.error('Master snapshot yuklanmadi:',e);$('file-status').textContent='Server ma’lumotini yuklashda xatolik';}
- if(!M){try{const l=localStorage.getItem('fc_master_'+cid);if(l){const o=JSON.parse(l);M=o.data;$('file-status').innerHTML='Saqlangan: '+esc(o.file)+(o.updatedAt?`<div class="text-[11px] pos mt-0.5">yangilangan ${esc(o.updatedAt)}</div>`:'')}}catch(e){}}
+ await loadSnapshot();
  go(tab);
 }
-function setProfile(v){localStorage.setItem('fc_profile_'+cid,v)}
+// Har bir shablon (GR / RG) uchun alohida saqlangan oxirgi faylni yuklaydi
+const snapProf=d=>(d&&d.profile&&PROFILES[d.profile])?d.profile:'golden_result';
+function setFileStatus(file,when,prof){
+ const P=PROFILES[prof]||PROFILES.golden_result;
+ $('file-status').innerHTML=`<span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1" style="background:var(--gold);color:#17130a">${esc(P.short)}</span>Saqlangan: ${esc(file)}`+(when?`<div class="text-[11px] pos mt-0.5">yangilangan ${esc(when)}</div>`:'');
+}
+function fmtWhen(iso){const d=new Date(iso);if(isNaN(d))return String(iso||'');const p=x=>String(x).padStart(2,'0');return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`}
+async function loadSnapshot(){
+ const prof=PROFILES[$('profile').value]?$('profile').value:'golden_result';
+ M=null;window._cpIdx=null;
+ $('file-status').innerHTML=`<span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1" style="background:#1d2823;color:var(--gold)">${esc(PROFILES[prof].short)}</span>${esc(PROFILES[prof].short)} uchun fayl yuklanmagan`;
+ let listed=false;
+ try{
+  // Yengil so'rov: faqat ro'yxat + profil (data->>profile), keyin kerakli snapshot to'liq olinadi
+  const L=await sb.from('master_snapshots').select('id,file_name,created_at,prof:data->>profile').eq('company_id',cid).order('created_at',{ascending:false}).limit(50);
+  if(L.error)throw L.error;
+  listed=true;
+  const hit=(L.data||[]).find(x=>(x.prof&&PROFILES[x.prof]?x.prof:'golden_result')===prof);
+  if(hit){
+   const s=await sb.from('master_snapshots').select('data').eq('id',hit.id).limit(1);
+   if(s.error)throw s.error;
+   if(s.data&&s.data[0]&&s.data[0].data){M=s.data[0].data;setFileStatus(hit.file_name,fmtWhen(hit.created_at),prof)}
+  }
+ }catch(e){console.warn('Snapshot ro\'yxati olinmadi, eski usulga o\'tildi:',e)}
+ if(!M&&!listed){
+  try{
+   const s=await sb.from('master_snapshots').select('data,file_name,created_at').eq('company_id',cid).order('created_at',{ascending:false}).limit(10);
+   if(s.error)throw s.error;
+   const hit=(s.data||[]).find(x=>snapProf(x.data)===prof);
+   if(hit){M=hit.data;setFileStatus(hit.file_name,fmtWhen(hit.created_at),prof)}
+  }catch(e){console.error('Master snapshot yuklanmadi:',e);$('file-status').textContent='Server ma’lumotini yuklashda xatolik'}
+ }
+ if(!M){
+  try{
+   const keys=['fc_master_'+cid+'_'+prof];
+   if(prof==='golden_result')keys.push('fc_master_'+cid); // eski (shablonsiz) saqlangan fayl — GR hisoblanadi
+   for(const k of keys){
+    const l=localStorage.getItem(k);if(!l)continue;
+    const o=JSON.parse(l);if(!o||!o.data||snapProf(o.data)!==prof)continue;
+    M=o.data;setFileStatus(o.file,o.updatedAt,prof);break;
+   }
+  }catch(e){}
+ }
+ if(M&&!M.profile)M.profile=prof;
+}
+async function setProfile(v){
+ if(!PROFILES[v])v='golden_result';
+ localStorage.setItem('fc_profile_'+cid,v);
+ // ko'rinish holatlarini tozalash (yo'nalishlar shablonlar orasida farq qiladi)
+ window.dashDir=null;window.pnlDir='all';window.costMode='dep';window.salesYear=window.salesMonth=window.salesFirma=window.salesKontr=null;
+ window.dtktYear=window.dtktMonth=window.bsYear=window.bsMonth=window.costYear=window.costMonth=window.invYear=window.invMonth=window.dashYear=window.dashMonth=window.cfMonth=null;
+ window.dtktCats={};window.dtktClosed={};window.dtktSel=null;window.dtktFrom=window.dtktTo=null;window.cfView='detail';
+ await loadSnapshot();
+ go(tab);
+}
 function go(t){tab=t;$('q').value='';
  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  const T=TABS.find(x=>x[0]===t)||TABS[0];$('title').textContent=tr(T[1]);
  $('subtitle').textContent=(getCurr()==='UZS'
   ?(localStorage.getItem('fc_lang')==='ru'?'Валюта: UZS (1$ = '+fmt(getFxRate(getActiveYM()))+' сум)':'Valyuta: UZS (1$ = '+fmt(getFxRate(getActiveYM()))+' so\'m)')
-  :(localStorage.getItem('fc_lang')==='ru'?'Валюта: USD ($)':'Valyuta: USD ($)'));
+  :(localStorage.getItem('fc_lang')==='ru'?'Валюта: USD ($)':'Valyuta: USD ($)'))+' · '+(localStorage.getItem('fc_lang')==='ru'?'Шаблон: ':'Shablon: ')+curProf().short;
  if($('q'))$('q').placeholder=tr('Qidirish...');
  document.querySelectorAll('.nav').forEach(b=>{const tObj=TABS.find(x=>x[0]===b.dataset.t);if(tObj)b.innerHTML=`<i class="fa-solid fa-${tObj[2]} w-5 text-center"></i>${esc(tr(tObj[1]))}`;});
  [['lbl-sub','Boshqaruv hisobi'],['lbl-company','Kompaniya'],['lbl-profile','Excel shabloni'],['lbl-upload','Master Excel yuklash']]
@@ -311,20 +410,50 @@ function parseMaster(wb,map){
  const log=(k,name,rows,note)=>rep.push({k,name,found:rows!==null,count:rows?rows.length:0,note:note||''});
 
  let m=map.ost,r=sheetRows(wb,m.sheet);
+ if(m.anchor){
+  // RG: sarlavha qatori ('Наименование банка') bo'yicha topiladi, birinchi bo'sh nomgacha o'qiladi
+  const hi=r?r.findIndex(x=>x&&x.some(c=>String(c||'').trim()===m.anchor)):-1;
+  const hr=hi>=0?r[hi]:null,bc=hr?hr.findIndex(c=>String(c||'').trim()===m.anchor):0,ms0=bc+2;
+  out.ostCols=Array.from({length:12},(_,i)=>{const p=hr?parseYM(hr[ms0+i],2026):{y:2026,m:0};return{y:p.y||2026,m:p.m||(i+1)}});
+  out.ost=[];
+  if(hr)for(let i=hi+1;i<r.length;i++){const x=r[i]||[],bn=String(x[bc]||'').trim();if(!bn)break;const v=Array.from({length:12},(_,k)=>{const z=n(x[ms0+k]);return Math.abs(z)<1e-6?0:z});const last=[...v].reverse().find(val=>val!==0)||0;out.ost.push({bank:bn,acc:String(x[bc+1]||'').trim()||'-',v,bal:last})}
+  log('ost',m.sheet,r&&out.ost);
+ }else{
  out.ostCols=(()=>{const hr=r&&r[3];if(!hr)return Array.from({length:12},(_,i)=>({y:2026,m:i+1}));return Array.from({length:12},(_,i)=>{const p=parseYM(hr[m.mStart+i],2026);return{y:p.y,m:p.m||(i+1)}})})();
  out.ost=r?r.slice(m.skip,m.to).filter(x=>x[m.bank]).map(x=>{const v=Array.from({length:12},(_,i)=>n(x[m.mStart+i]));const last=[...v].reverse().find(val=>val!==0)||0;return {bank:x[m.bank],acc:x[m.acc]||'-',v,bal:last}}):[];log('ost',m.sheet,r&&out.ost);
+ }
 
  m=map.sales;r=sheetRows(wb,m.sheet);
  out.sales=(()=>{if(!r)return {items:[],years:[2026]};const hi=r.findIndex(x=>x&&String(x[0]||'').trim()==='№'&&String(x[1]||'').trim()==='Дата');const items=r.slice(hi>=0?hi+1:m.skip).filter(x=>x&&(n(x[m.m])||String(x[m.srv]||'').trim())).map(x=>{const p=parseYM(x[m.date],2026),mn=Math.round(n(x[m.m]))||p.m,yr=p.y||2026;return {y:yr,m:mn,ym:`${yr}-${String(mn).padStart(2,'0')}`,mLabel:`${M_FULL[mn-1]||('Oy '+mn)} ${yr}`,date:p.str,firma:String(x[m.firma]||'').trim(),sap:String(x[m.sap]??'-').trim(),kontr:String(x[m.kontr]||'').trim(),grp:String(x[m.grp]||'').trim(),srv:String(x[m.srv]||'').trim(),qty:n(x[m.qty]),rate:n(x[m.rate]),pUzs:n(x[m.pUzs]),pUsd:n(x[m.pUsd]),sUzs:n(x[m.sUzs]),sUsd:n(x[m.sUsd]),nUzs:n(x[m.nUzs]),nUsd:n(x[m.nUsd]),tUzs:n(x[m.tUzs]),tUsd:n(x[m.tUsd])}}).filter(x=>x.m>0&&x.srv);const years=[...new Set([2026,2027,...items.map(x=>x.y)])].sort((a,b)=>a-b);return {items,years}})();log('sales',m.sheet,r&&out.sales.items);
 
  m=map.cost;r=sheetRows(wb,m.sheet);
  out.costYear=(()=>{if(!r)return 2026;const p1=parseYM(r[2]&&r[2][10],0);if(p1.y)return p1.y;const p2=parseYM(r[0]&&r[0][2],2026);return p2.y||2026})();
- out.cost=(()=>{if(!r)return [];const secs=[],isSec=s=>/^(расходы на себестоимость|расходы периода|финансовые расходы|налоги)$/i.test(s);let cur=null;for(let i=2;i<r.length;i++){const x=r[i]||[],nm=String(x[m.name]||'').trim(),alt=String(x[1]||'').trim(),cand=nm||alt,cd=String(x[m.code]||'').trim();if(isSec(cand)){cur={title:cand,items:[],sum:null,qty:null,unit:null,v:[0,0,0]};secs.push(cur);continue}const blk=st=>{const ms=Array.from({length:12},(_,k)=>n(x[st+k])),yt=n(x[st+12])||ms.reduce((a,b)=>a+b,0),pct=n(x[st+13]);return{ms,yt,pct}};if(/себестоимость анализов за единицу/i.test(nm)){secs.push({grandUnit:[10,25,40,55].map(blk),v:[0,0,0]});break}if(!cur)continue;const bs=[10,25,40,55].map(blk),has=bs.some(b=>b.yt||b.ms.some(Boolean));if(/количество анализов/i.test(nm)){cur.qty=bs;continue}if(/себестоимость услуг/i.test(nm)){cur.unit=bs;continue}if(!nm&&!cd){if(!cur.sum&&has){cur.sum=bs;cur.v=[bs[1].yt,bs[2].yt,bs[3].yt]}else if(cur.sum&&!cur.unit&&has)cur.unit=bs;continue}if(nm&&has)cur.items.push({code:cd||'-',name:nm,bs,sub:/^(ндфл|инпс|есп)$/i.test(nm)})}return secs})();log('cost',m.sheet,r&&out.cost);
+ out.cost=(()=>{if(!r)return [];const secs=[],isSec=s=>/^(расходы на себестоимость|расходы периода|финансовые расходы|налоги)$/i.test(s);let cur=null;for(let i=2;i<r.length;i++){const x=r[i]||[],nm=String(x[m.name]||'').trim(),alt=String(x[1]||'').trim(),cand=nm||alt,cd=String(x[m.code]||'').trim();if(isSec(cand)){cur={title:cand,items:[],sum:null,qty:null,unit:null,v:[0,0,0]};secs.push(cur);continue}const blk=st=>{const ms=Array.from({length:12},(_,k)=>n(x[st+k])),yt=n(x[st+12])||ms.reduce((a,b)=>a+b,0),pct=n(x[st+13]);return{ms,yt,pct}};if(/себестоимость анализов за единицу/i.test(nm)){secs.push({grandUnit:[10,25,40,55].map(blk),v:[0,0,0]});break}if(!cur)continue;const bs=[10,25,40,55].map(blk),has=bs.some(b=>b.yt||b.ms.some(Boolean));if(new RegExp(m.qtyRe||'количество анализов','i').test(nm)){cur.qty=bs;continue}if(/себестоимость услуг/i.test(nm)){cur.unit=bs;continue}if(!nm&&!cd){if(!cur.sum&&has){cur.sum=bs;cur.v=[bs[1].yt,bs[2].yt,bs[3].yt]}else if(cur.sum&&!cur.unit&&has)cur.unit=bs;continue}if(nm&&has)cur.items.push({code:cd||'-',name:nm,bs,sub:/^(ндфл|инпс|есп)$/i.test(nm)})}return secs})();log('cost',m.sheet,r&&out.cost);
+ out.costDeps=(m.colNames||['Дробление','Пробирный анализ','ICP-OES']).slice(0,3);
 
  m=map.dtkt;r=sheetRows(wb,m.sheet);
+ if(m.pairs){
+  // RG: har oy uchun [Дт, Кт] yonma-yon ustunlar; guruh nomi 'Реализация' -> 'Реализация (mijozlar)'
+  const hi=r?r.findIndex(x=>x&&x.some(c=>String(c||'').trim()==='SAP code')):-1;
+  const hr=hi>=0?r[hi]:[],ci=hr.findIndex(c=>String(c||'').trim()==='SAP code'),ni=Math.max(0,ci-1);
+  const cols=[];
+  if(hi>=0)for(let c=ci+1;c<hr.length;c+=2){const v=String(hr[c]??'').trim();if(!v)break;const p=parseYM(hr[c],2026);cols.push({y:p.y,m:p.m||(cols.length%12)+1,label:/^\d+(\.\d+)?$/.test(v)?`${M_FULL[(p.m||1)-1]} ${p.y}`:v,c})}
+  out.dtktCols=cols.map(({y,m,label})=>({y,m,label}));
+  out.dtktMonths=out.dtktCols.map(c=>c.label);
+  const grpAlias={'реализация':'Реализация (mijozlar)'};
+  out.dtkt=hi<0?[]:r.slice(hi+1).filter(x=>x&&String(x[ni]||'').trim()).map(x=>{
+   let nm=String(x[ni]).trim();const sap=String(x[ci]??'').trim();
+   if(!sap&&grpAlias[nm.toLowerCase()])nm=grpAlias[nm.toLowerCase()];
+   const dt=cols.map(cc=>n(x[cc.c])),kt=cols.map(cc=>n(x[cc.c+1]));
+   const tot=/^grand total|^sof qoldiq|^итого/i.test(nm),grp=!sap&&!tot&&DTKT_GROUPS.includes(nm);
+   return{name:nm,sap:sap||'-',dt,kt,grp,tot};
+  }).filter(x=>x.grp||x.tot||x.dt.some(Boolean)||x.kt.some(Boolean));
+  log('dtkt',m.sheet,r&&out.dtkt);
+ }else{
  out.dtktCols=(()=>{const hr=r&&r.find(x=>x&&x.some(c=>String(c||'').trim()==='SAP code'));if(!hr)return [];const ci=hr.findIndex(c=>String(c||'').trim()==='SAP code'),cols=[];for(let i=ci+1;i<hr.length;i++){const v=String(hr[i]||'').trim();if(!v)break;const p=parseYM(v,2026);cols.push({y:p.y,m:p.m||(cols.length%12)+1,label:v})}return cols})();
  out.dtktMonths=out.dtktCols.map(c=>c.label);
  out.dtkt=(()=>{if(!r)return [];const hr=r.find(x=>x&&x.some(c=>String(c||'').trim()==='SAP code'));if(!hr)return [];const hi=r.indexOf(hr),ci=hr.findIndex(c=>String(c||'').trim()==='SAP code'),ni=Math.max(0,ci-1),mc=out.dtktCols.length,ds=ci+1;let ks=ds+mc+1;for(let j=ds+mc;j<hr.length;j++){if(String(hr[j]||'').trim()){ks=j;break}}return r.slice(hi+1).filter(x=>x&&String(x[ni]||'').trim()).map(x=>{const nm=String(x[ni]).trim(),sap=String(x[ci]??'').trim(),dt=Array.from({length:mc},(_,i)=>n(x[ds+i])),kt=Array.from({length:mc},(_,i)=>n(x[ks+i])),tot=/^grand total|^sof qoldiq/i.test(nm),grp=!sap&&!tot&&DTKT_GROUPS.includes(nm);return{name:nm,sap:sap||'-',dt,kt,grp,tot}}).filter(x=>x.grp||x.tot||x.dt.some(Boolean)||x.kt.some(Boolean))})();log('dtkt',m.sheet,r&&out.dtkt);
+ }
 
  m=map.bs;r=sheetRows(wb,m.sheet);
  out.bsCols=(()=>{const hr=r&&r.find(x=>x&&x.some(c=>String(c||'').trim()==='стр.'));const ci=hr?hr.findIndex(c=>String(c||'').trim()==='стр.'):-1;if(ci<0)return [];return hr.slice(ci+1).map(x=>String(x||'').trim()).filter(Boolean).map((lbl,i)=>{const p=parseYM(lbl,2026);return{y:p.y,m:p.m||(i%12)+1,label:lbl}})})();
@@ -358,6 +487,13 @@ function parseMaster(wb,map){
    if(/^oy\s*\d+$/i.test(label))return;
    rawCols.push({colIdx:startC+idx,label});
   });
+  if(m.dropPrevYear&&rawCols.length){
+   // RG: P&L'ning birinchi ustuni — oldingi yil dekabri (boshlang'ich), uni olib tashlaymiz
+   const yOf=c=>{const v=hr[c.colIdx];if(typeof v==='number'&&v>20000&&v<100000)return parseYM(v,0).y;const p=parseYM(v,0);return p.m?p.y:0};
+   const cnt={};rawCols.forEach(c=>{const y=yOf(c);if(y)cnt[y]=(cnt[y]||0)+1});
+   const mainY=+(Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]||[0])[0];
+   if(mainY){for(let k=rawCols.length-1;k>=0;k--){const y=yOf(rawCols[k]);if(y&&y!==mainY)rawCols.splice(k,1)}out.pnlYear=mainY}
+  }
   const head=rawCols.length?rawCols.map(c=>c.label):m.head;
   const rows=[];
   for(let i=(hi>=0?hi+1:m.skip);i<r.length;i++){
@@ -436,11 +572,50 @@ function parseMaster(wb,map){
  })();log('cf',cfSheetName||'CF',r&&out.cf.rows);
 
  m=map.inv;r=sheetRows(wb,m.sheet);
+ const invRow=x=>({sap:String(x[1]??'-').trim(),name:String(x[2]).trim(),unit:String(x[3]||'').trim(),bQty:n(x[5]),bPUsd:n(x[6]),bPUzs:n(x[7]),bSUsd:n(x[8]),bSUzs:n(x[9]),iQty:n(x[10]),iPUsd:n(x[11]),iPUzs:n(x[12]),iSUsd:n(x[13]),iSUzs:n(x[14]),oQty:n(x[15]),oPUsd:n(x[16]),oPUzs:n(x[17]),oSUsd:n(x[18]),oSUzs:n(x[19]),eQty:n(x[20]),ePUsd:n(x[21]),ePUzs:n(x[22]),eSUsd:n(x[23]),eSUzs:n(x[24])});
+ if(m.blocks){
+  // RG: varaq bloklarga bo'lingan (Infill drilling / RC drilling / Прочие), har blokda o'z sarlavhasi bor
+  out.inv=[];let dept='';
+  (r||[]).forEach(x=>{
+   if(!x)return;
+   const c1=String(x[1]??'').trim(),c2=String(x[2]??'').trim();
+   if(c1&&!c2&&!/^\d+$/.test(c1)){dept=c1;return}
+   if(/^sap code$/i.test(c1)||/^наименование$/i.test(c2)||/^department$/i.test(c2)||(c1==='1'&&c2==='2'))return;
+   if(!c2||c2==='0')return;
+   if(!c1&&![5,8,10,13,15,18,20,23].some(i=>n(x[i])!==0))return;
+   const o=invRow(x);o.dept=dept;out.inv.push(o);
+  });
+  log('inv',m.sheet,r&&out.inv);
+ }else{
  out.inv=r?r.slice(5).filter(x=>x&&String(x[2]||'').trim()&&String(x[2]||'').trim()!=='0'&&(String(x[1]||'').trim()||[5,8,10,13,15,18,20,23].some(i=>n(x[i])!==0))).map(x=>({sap:String(x[1]??'-').trim(),name:String(x[2]).trim(),unit:String(x[3]||'').trim(),bQty:n(x[5]),bPUsd:n(x[6]),bPUzs:n(x[7]),bSUsd:n(x[8]),bSUzs:n(x[9]),iQty:n(x[10]),iPUsd:n(x[11]),iPUzs:n(x[12]),iSUsd:n(x[13]),iSUzs:n(x[14]),oQty:n(x[15]),oPUsd:n(x[16]),oPUzs:n(x[17]),oSUsd:n(x[18]),oSUzs:n(x[19]),eQty:n(x[20]),ePUsd:n(x[21]),ePUzs:n(x[22]),eSUsd:n(x[23]),eSUzs:n(x[24])})):[];log('inv',m.sheet,r&&out.inv);
+ }
 
  m=map.invOyma||{sheet:'Inventory oyma-oy'};r=sheetRows(wb,m.sheet);
  out.invOyma=(()=>{
   if(!r||!r.length)return{months:[],items:[],totals:[]};
+  if(m.single){
+   // RG: har oy uchun bitta ustun (summa $), bloklar: Infill drilling / RC drilling, har blok boshida 4 ta yig'ma qator
+   const hi=r.findIndex(x=>x&&x.some(c=>String(c||'').trim()==='SAP code'));
+   const hdr=hi>=0?r[hi]:[];
+   const sapIdx=Math.max(0,hdr.findIndex(c=>String(c||'').trim()==='SAP code')),nmIdx=sapIdx+1,unIdx=sapIdx+2;
+   const months=[];
+   for(let c=unIdx+1;c<hdr.length;c++){const lbl=String(hdr[c]||'').trim();if(!lbl)continue;const p=parseYM(hdr[c],2026);const mm=p.m||((months.length%12)+1);months.push({y:p.y,m:mm,ym:`${p.y}-${String(mm).padStart(2,'0')}`,label:/^\d+(\.\d+)?$/.test(lbl)?`${M_FULL[mm-1]} ${p.y}`:lbl,idx:c})}
+   const items=[],endSum=months.map(()=>0);let dept='';
+   r.slice(hi+1).forEach(x=>{
+    if(!x)return;
+    const a0=String(x[sapIdx]??'').trim(),nm=String(x[nmIdx]??'').trim();
+    if(/^остаток на конец/i.test(a0)){months.forEach((mo,k)=>endSum[k]+=n(x[mo.idx]));return}
+    if(/^(остаток на начало|приход|списание)/i.test(a0))return;
+    if(a0&&!nm&&!/^\d+$/.test(a0)){dept=a0;return}
+    if(!nm||/^izoh|^jami/i.test(nm))return;
+    const ms=months.map(mo=>{const v=n(x[mo.idx]);return{y:mo.y,m:mo.m,ym:mo.ym,label:mo.label,qty:0,price:0,sum:Math.abs(v)<1e-6?0:v}});
+    if(!a0&&!ms.some(o=>o.sum))return;
+    const lastPos=[...ms].reverse().find(o=>o.sum!==0);
+    items.push({sap:a0||'-',name:nm,unit:String(x[unIdx]||'').trim(),dept,ms,curQty:0,curPrice:0,curSum:lastPos?lastPos.sum:0});
+   });
+   const totals=months.map((mo,k)=>({y:mo.y,m:mo.m,ym:mo.ym,label:mo.label,qty:0,price:0,sum:endSum[k]}));
+   return{months,items,totals,single:true};
+  }
   const hi=r.findIndex(x=>x&&x.some(c=>String(c||'').trim()==='SAP code'));
   const hdrRow=hi>=0?r[hi]:(r[4]||[]);
   const ci=hdrRow.findIndex(c=>String(c||'').trim()==='SAP code');
@@ -605,16 +780,35 @@ async function uploadMaster(ev){
  const buf=await f.arrayBuffer();
  try{
   const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
-  const res=parseMaster(wb,PROFILES[$('profile').value].map);
-  showReport(res,f.name,()=>commit(res.data,f.name));
+  parseAndReport(wb,f.name,PROFILES[$('profile').value]?$('profile').value:'golden_result');
  }catch(e){alert("Excel o'qishda xatolik: "+e.message)}
  ev.target.value='';
 }
-function showReport(res,file,ok){
- const bad=res.rep.some(r=>!r.found||!r.count);
+function parseAndReport(wb,file,prof){
+ const det=detectProfile(wb);
+ const res=parseMaster(wb,PROFILES[prof].map);
+ res.data.profile=prof;
+ window._pendingWb={wb,file};
+ showReport(res,file,()=>commit(res.data,file,prof),{prof,det});
+}
+// Hisobotdagi tugma: faylni boshqa shablon bilan qayta o'qish
+function reparseAs(prof){
+ const p=window._pendingWb;if(!p||!PROFILES[prof])return;
+ $('profile').value=prof;localStorage.setItem('fc_profile_'+cid,prof);
+ parseAndReport(p.wb,p.file,prof);
+}
+function showReport(res,file,ok,info){
+ info=info||{};
+ const bad=res.rep.some(r=>!r.found||!r.count&&r.k!=='cf');
+ const P=PROFILES[info.prof]||PROFILES.golden_result;
+ const mism=info.det&&info.prof&&info.det!==info.prof;
+ const profBox=`<div class="p-3 rounded-lg text-sm ${mism?'neg':''}" style="background:${mism?'#2a1519':'#101813'};border:1px solid ${mism?'var(--neg)':'var(--line)'}">
+  <div>Shablon: <b style="color:var(--gold)">${esc(P.label)}</b></div>
+  ${mism?`<div class="mt-1">Fayl tuzilishi <b>${esc(PROFILES[info.det].label)}</b> ga o'xshaydi.</div><button type="button" class="btn mt-2 text-xs" onclick="reparseAs('${info.det}')">${esc(PROFILES[info.det].short)} shablonida qayta o'qish</button>`:''}
+ </div>`;
  const rows=res.rep.map(r=>`<tr><td>${esc(r.name)}</td><td class="num">${r.found?fmt(r.count):'—'}</td><td class="${r.found&&r.count?'pos':'neg'}">${!r.found?'Varaq topilmadi':!r.count?'Qator topilmadi':'OK'}</td></tr>`).join('');
  const c=res.chk?`<div class="p-3 rounded-lg text-sm ${Math.abs(res.chk.diff)<1?'pos':'neg'}" style="background:#101813">Balans: aktiv ${fmt(res.chk.a)} — passiv ${fmt(res.chk.p)} = farq ${fmt(res.chk.diff)}</div>`:`<div class="mu text-sm">Balans tengligini avtomatik tekshirib bo'lmadi (Aktiv/Passiv jami qatori topilmadi).</div>`;
- $('modal-body').innerHTML=`<h3 class="font-semibold text-lg">Yuklash hisoboti</h3><div class="mu text-sm">${esc(file)}</div>
+ $('modal-body').innerHTML=`<h3 class="font-semibold text-lg">Yuklash hisoboti</h3><div class="mu text-sm">${esc(file)}</div>${profBox}
  <table class="w-full text-sm"><thead><tr><th>Varaq</th><th class="num">Qator</th><th>Holat</th></tr></thead><tbody>${rows}</tbody></table>${c}
  ${bad?'<div class="neg text-sm">Ba\'zi varaqlar o\'qilmadi. Excel tuzilmasi shablondan farq qilsa, sozlamalar (BASE) dagi ustun raqamlarini tekshiring.</div>':''}
  <div class="flex justify-end gap-2"><button class="btn2" onclick="closeModal()">Bekor qilish</button><button class="btn" id="commit-btn">Tasdiqlash va saqlash</button></div>`;
@@ -625,11 +819,16 @@ function nowStamp(){
  const p=x=>String(x).padStart(2,'0');
  return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-async function commit(data,file){
+async function commit(data,file,prof){
+ prof=PROFILES[prof]?prof:snapProf(data);
+ data.profile=prof;
  const updatedAt=nowStamp();
- M=data;
- $('file-status').innerHTML=`Saqlangan: ${esc(file)}<div class="text-[11px] pos mt-0.5">yangilangan ${updatedAt}</div>`;
- try{localStorage.setItem('fc_master_'+cid,JSON.stringify({file,data,updatedAt}))}catch(e){}
+ window._pendingWb=null;
+ // Yuklangan fayl shabloni hozir tanlangan shablon bo'ladi
+ if($('profile').value!==prof){$('profile').value=prof;localStorage.setItem('fc_profile_'+cid,prof)}
+ M=data;window._cpIdx=null;
+ setFileStatus(file,updatedAt,prof);
+ try{localStorage.setItem('fc_master_'+cid+'_'+prof,JSON.stringify({file,data,updatedAt}))}catch(e){}
  {const {error}=await sb.from('master_snapshots').insert([{company_id:cid,file_name:file,data}]);if(error){$('file-status').textContent='Faqat shu brauzerda saqlandi (server xatosi)';alert('Serverga saqlanmadi: '+error.message)}}
  go(tab);
 }
@@ -889,17 +1088,22 @@ function tr(s){
 function getCurr(){return localStorage.getItem('fc_curr')||'USD';}
 function getFxBasis(){return localStorage.getItem('fc_fx_basis')||'end';}
 function setFxBasis(b){localStorage.setItem('fc_fx_basis',b);if($('app')&&!$('app').classList.contains('hid'))go(tab);}
+// Oxirgi ma'lumotli ustun (bo'sh oxirgi oylarni o'tkazib yuboradi)
+function lastFilled(len,has){for(let i=len-1;i>=0;i--){try{if(has(i))return i}catch(e){}}return Math.max(0,len-1)}
+const lastBsIdx=cols=>lastFilled(cols.length,i=>(M&&M.bs||[]).some(b=>Math.abs(n(b.v[i]))>0.005));
+const lastDtktIdx=cols=>lastFilled(cols.length,i=>(M&&M.dtkt||[]).some(d=>Math.abs(n(d.dt[i]))>0.005||Math.abs(n(d.kt[i]))>0.005));
+const lastInvIdx=ms=>lastFilled(ms.length,i=>{const t=M&&M.invOyma&&M.invOyma.totals&&M.invOyma.totals[i];if(t&&(t.sum||t.qty))return true;return (M&&M.invOyma&&M.invOyma.items||[]).some(it=>it.ms[i]&&(it.ms[i].sum||it.ms[i].qty))});
 function getActiveYM(){
  if(tab==='dtkt'){
   const cols=(M&&M.dtktCols&&M.dtktCols.length)?M.dtktCols:[];
-  const lastC=cols.length?cols[cols.length-1]:{y:2026,m:10};
+  const lastC=cols.length?cols[lastDtktIdx(cols)]:{y:2026,m:10};
   const dy=window.dtktYear!=null?window.dtktYear:lastC.y;
   const mi=window.dtktMonth!=null?window.dtktMonth:Math.max(0,lastC.m-1);
   return `${dy}-${String((mi===12?10:mi+1)).padStart(2,'0')}`;
  }
  if(tab==='bs'){
   const cols=(M&&M.bsCols&&M.bsCols.length)?M.bsCols:[];
-  const lastC=cols.length?cols[cols.length-1]:{y:2026,m:10};
+  const lastC=cols.length?cols[lastBsIdx(cols)]:{y:2026,m:10};
   const by=window.bsYear!=null?window.bsYear:lastC.y;
   const mi=window.bsMonth!=null?window.bsMonth:(lastC.m-1);
   return `${by}-${String(mi+1).padStart(2,'0')}`;
@@ -916,7 +1120,7 @@ function getActiveYM(){
   const mi=window.costMonth!=null?window.costMonth:9;
   return `${cy}-${String(mi===12?10:(mi+1)).padStart(2,'0')}`;
  }
- if(tab==='inv'){const om=(M&&M.invOyma&&M.invOyma.months)||[],lm=om.length?om[om.length-1]:{y:2026,m:10},iy=window.invYear!=null?window.invYear:lm.y,im=(window.invMonth!=null&&window.invMonth>=0)?window.invMonth:(lm.m-1);return `${iy}-${String(im+1).padStart(2,'0')}`}
+ if(tab==='inv'){const om=(M&&M.invOyma&&M.invOyma.months)||[],lm=om.length?om[lastInvIdx(om)]:{y:2026,m:10},iy=window.invYear!=null?window.invYear:lm.y,im=(window.invMonth!=null&&window.invMonth>=0)?window.invMonth:(lm.m-1);return `${iy}-${String(im+1).padStart(2,'0')}`}
  const lc=(M&&M.bsCols&&M.bsCols.length)?M.bsCols[M.bsCols.length-1]:{y:2026,m:10};return `${lc.y}-${String(lc.m).padStart(2,'0')}`;
 }
 function getManualFx(ym){
@@ -1108,20 +1312,27 @@ const manualCash=()=>tx.reduce((s,t)=>s+(t.type==='IN'?1:-1)*n(t.amount),0);
 // ============ ERP ICHKI DASH_DATA DVIGATELI ============
 function buildDashData(){
  if(!M)return null;
- const months=[
-  {m:4,lbl:'Apr'},{m:5,lbl:'May'},{m:6,lbl:'Iyun'},{m:7,lbl:'Iyul'},
-  {m:8,lbl:'Avg'},{m:9,lbl:'Sen'},{m:10,lbl:'Okt'},{m:11,lbl:'Noy'},{m:12,lbl:'Dek'}
- ];
- const dirs=[
-  {key:'Дробление',label:'Дробление',costIdx:1},
-  {key:'Пробирный анализ',label:'Пробирный анализ',costIdx:2},
-  {key:'ICP-OES анализ',label:'ICP-OES анализ',costIdx:3},
-  {key:'Прочие',label:'Прочие',costIdx:0}
- ];
+ const PF=curProf();
+ const MLBL=['Yan','Fev','Mar','Apr','May','Iyun','Iyul','Avg','Sen','Okt','Noy','Dek'];
+ const dirs=PF.dirs.map(d=>({...d}));
  const sales=Array.isArray(M?.sales?.items)?M.sales.items:[];
  const costSecs=Array.isArray(M?.cost)?M.cost.filter(s=>s&&!s.grandUnit&&Array.isArray(s.sum)):[];
  const pnlRows=Array.isArray(M?.pnl?.rows)?M.pnl.rows:[];
  const pnlHead=Array.isArray(M?.pnl?.head)?M.pnl.head:[];
+ let mNums=PF.months;
+ if(!mNums){
+  // RG: ma'lumot boshlangan birinchi oydan dekabrgacha
+  let first=12;
+  for(let mm=1;mm<=12;mm++){
+   const hasS=sales.some(x=>x&&x.m===mm&&n(x.sUsd));
+   const hasC=costSecs.some(sec=>[1,2,3].some(k=>n(sec?.sum?.[k]?.ms?.[mm-1])));
+   const ci=pnlHead.findIndex(h=>h===MLBL[mm-1]);
+   const hasP=ci>=0&&pnlRows.slice(0,3).some(r=>n(r?.v?.[ci]));
+   if(hasS||hasC||hasP){first=mm;break}
+  }
+  mNums=Array.from({length:13-first},(_,i)=>first+i);
+ }
+ const months=mNums.map(mm=>({m:mm,lbl:MLBL[mm-1]}));
 
  const rev={}, qty={};
  dirs.forEach(d=>{
@@ -1144,23 +1355,29 @@ function buildDashData(){
  cost.Jami=sumArr(cost);
  gp.Jami=months.map((_,i)=>rev.Jami[i]-cost.Jami[i]);
 
- const pnlColIdx=mo=>pnlHead.findIndex(h=>String(h||'').toLowerCase().includes(mo.lbl.toLowerCase().slice(0,3)));
+ const pnlColIdx=mo=>{const ex=pnlHead.findIndex(h=>String(h||'').trim()===mo.lbl);return ex>=0?ex:pnlHead.findIndex(h=>String(h||'').toLowerCase().includes(mo.lbl.toLowerCase().slice(0,3)))};
  const pickPnl=re=>{
   const row=pnlRows.find(r=>r&&re.test(String(r.name||'')));
   const vals=Array.isArray(row?.v)?row.v:[];
   return months.map((mo,i)=>{const ci=pnlColIdx(mo);return ci>=0?n(vals[ci]):n(vals[i]);});
  };
- const pnl={
-  rev:pickPnl(/чистая выручка|выручка от реализац/i),
-  cogs:pickPnl(/себестоимость реализованной/i),
-  period:pickPnl(/расходы периода,\s*всего/i),
-  admin:pickPnl(/административные расходы/i),
-  fx:pickPnl(/курсов.*разниц.*всего|расходы по финансовой/i),
-  fxCash:pickPnl(/наличн|касс|остатк|нақд/i),
-  fxDtKt:pickPnl(/дт.*кт|дебитор|кредитор/i),
-  tax:pickPnl(/налог на прибыль|налоги$/i),
-  net:pickPnl(/^чистая прибыль/i)
- };
+ const pnlPeriod=pickPnl(/расходы периода/i);
+const pnlAdminRaw=pickPnl(PF.adminRe||/административ|управленческ|накладн|ma'muriy|маъмурий/i);
+const costPeriod=months.map(mo=>n(costSecs[1]?.sum?.[0]?.ms?.[mo.m-1]));
+const hasPeriod=pnlPeriod.some(v=>Math.abs(v)>0.0001);
+const hasAdmin=pnlAdminRaw.some(v=>Math.abs(v)>0.0001);
+
+const pnl={
+ rev:pickPnl(/чистая выручка|выручка от реализац/i),
+ cogs:pickPnl(/себестоимость реализованной/i),
+ period:hasPeriod?pnlPeriod:costPeriod,
+ admin:hasAdmin?pnlAdminRaw:(hasPeriod?pnlPeriod:costPeriod),
+ fx:pickPnl(/курсов.*разниц.*всего|расходы по финансовой/i),
+ fxCash:pickPnl(/наличн|касс|остатк|нақд/i),
+ fxDtKt:pickPnl(/дт.*кт|dt\s*\/\s*kt|дебитор|кредитор/i),
+ tax:pickPnl(/налог на прибыль|налоги$/i),
+ net:pickPnl(/^чистая прибыль/i)
+};
  pnl.totExp=months.map((_,i)=>pnl.cogs[i]+pnl.period[i]+pnl.fx[i]+pnl.tax[i]);
 
  const cItems=Array.isArray(c0?.items)?c0.items:[];
@@ -1168,17 +1385,7 @@ function buildDashData(){
   .filter(it=>it&&(codes.includes(String(it.code||'').trim())||(re&&re.test(String(it.name||'')))))
   .reduce((s,it)=>s+n(it?.bs?.[0]?.ms?.[mo.m-1]),0)
  );
- const costBreak=[
-  {name:'TOPFIN RESULT',v:sumCodes(['PR37'])},
-  {name:'Ish haqi va soliqlar',v:sumCodes(['S001','S002','PR13'],/налоги от фот/i)},
-  {name:'Materiallar, zapchast',v:sumCodes(['PR4','PR5','PR7'])},
-  {name:'Ovqatlanish',v:sumCodes(['PR14'])},
-  {name:'Transport xarajatlari',v:sumCodes(['PR9','PR19'])},
-  {name:'Ijara (maydon)',v:sumCodes(['PR3'])},
-  {name:'Texnika ijarasi',v:sumCodes(['PR6'])},
-  {name:"Yoqilg'i",v:sumCodes(['PR16'])},
-  {name:'Kimyoviy moddalar',v:sumCodes(['PR17'])}
- ];
+ const costBreak=PF.costBreak.map(([name,codes,re])=>({name,v:sumCodes(codes,re)}));
 
  let revIdx=months.map((_,i)=>i).filter(i=>rev.Jami[i]>0||pnl.rev[i]>0);
  let activeIdx=revIdx.length?revIdx:months.map((_,i)=>i).filter(i=>cost.Jami[i]>0);
@@ -1205,7 +1412,7 @@ dash(){
  const prevIdx=(!isAllMode&&selIdx>0)?selIdx-1:-1;
  const selLbl=isAllMode?`${tr('Barcha oylar')} (${dy})`:`${M_SHORT[selM]||'Oct'} ${dy}`;
  const prevLbl=prevIdx>=0?DD.months[prevIdx].lbl:'';
- const selDir=window.dashDir||'Barchasi';
+ const selDir=(window.dashDir&&DD.dirs.some(d=>d.key===window.dashDir))?window.dashDir:'Barchasi';
  const selMetric=window.dashMetric||'Daromad';
  const cLbl=getCurr()==='UZS'?'UZS':'USD';
 
@@ -1312,7 +1519,7 @@ dash(){
    </div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-6 flex flex-col justify-between">
-   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — ${esc(selDir==='Barchasi'?"3 YO'NALISH":tr(selDir))} (${cLbl})</div>
+   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — ${esc(selDir==='Barchasi'?(DD.dirs.filter(d=>d.costIdx).length+" YO'NALISH"):tr(selDir))} (${cLbl})</div>
    <div class="flex-1 flex items-center"><canvas id="c_trend3" height="145"></canvas></div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-4 flex flex-col justify-between">
@@ -1353,9 +1560,7 @@ dash(){
    <tbody>
     ${pnlRowHtml('Daromad',DD.pnl.rev)}
     ${pnlRowHtml('Sebestoimost (COGS)',DD.pnl.cogs)}
-    ${pnlRowHtml('Дробление',DD.cost['Дробление'],'',true)}
-    ${pnlRowHtml('Пробирный анализ',DD.cost['Пробирный анализ'],'',true)}
-    ${pnlRowHtml('ICP-OES анализ',DD.cost['ICP-OES анализ'],'',true)}
+    ${DD.dirs.filter(d=>d.costIdx).map(d=>pnlRowHtml(d.label,DD.cost[d.key],'',true)).join('')}
     ${pnlRowHtml("Davr xarajatlari (Ma'muriy)",DD.pnl.period)}
     ${pnlRowHtml('Kurs farqi',DD.pnl.fx)}
     ${pnlRowHtml('Soliqlar',DD.pnl.tax)}
@@ -1389,7 +1594,8 @@ dash(){
   </div>
  </div>`;
 
- const uDirs=DD.dirs.slice(0,3);
+ const uDirs=DD.dirs.filter(d=>d.costIdx).slice(0,3);
+ const uLbl=curProf().lbl.unitShort||'dona';
  const uRows=uDirs.map(d=>{
   const arr=DD.unitCost[d.key];
   const totC=sumA(DD.cost[d.key]), totQ=sumA(DD.qty[d.key]), wAvg=totQ?(totC/totQ):0;
@@ -1418,7 +1624,7 @@ dash(){
  }).join('');
 
  const unitBlock=`<div class="bi-card p-3.5 mb-3 overflow-x-auto">
-  <div class="text-xs font-bold mu uppercase tracking-wider mb-2">UNIT ECONOMICA — TANNARX (${cLbl} / dona)</div>
+  <div class="text-xs font-bold mu uppercase tracking-wider mb-2">UNIT ECONOMICA — TANNARX (${cLbl} / ${uLbl})</div>
   <table class="w-full text-xs mb-3">
    <thead><tr><th>Yo'nalish</th>${DD.months.map(m=>`<th class="num">${m.lbl}</th>`).join('')}<th class="num">O'rtacha</th><th class="num">Eng qimmat</th><th class="num">Eng arzon</th></tr></thead>
    <tbody>${uRows}</tbody>
@@ -1430,9 +1636,7 @@ dash(){
   </table>
  </div>
  <div class="grid md:grid-cols-3 gap-3">
-  <div class="bi-card p-3"><div class="text-xs font-bold mu mb-1.5">Дробление — tannarx (${cLbl}/dona)</div><canvas id="cu1" height="145"></canvas></div>
-  <div class="bi-card p-3"><div class="text-xs font-bold mu mb-1.5">Пробирный анализ — tannarx (${cLbl}/dona)</div><canvas id="cu2" height="145"></canvas></div>
-  <div class="bi-card p-3"><div class="text-xs font-bold mu mb-1.5">ICP-OES анализ — tannarx (${cLbl}/dona)</div><canvas id="cu3" height="145"></canvas></div>
+  ${uDirs.map((d,i)=>`<div class="bi-card p-3"><div class="text-xs font-bold mu mb-1.5">${esc(d.label)} — tannarx (${cLbl}/${uLbl})</div><canvas id="cu${i+1}" height="145"></canvas></div>`).join('')}
  </div>`;
 
  return topBar+mainKpis+midGrid+expKpis+pnlTbl+cbBlock+unitBlock;
@@ -1440,7 +1644,7 @@ dash(){
 
 ost(){
  if(!M||!M.ost||!M.ost.length)return empty();
- const ms=PROFILES[$('profile').value].map.ost.months;
+ const ms=(M.ostCols&&M.ostCols.length===12)?M.ostCols.map(c=>M_SHORT[c.m-1]||''):curProf().map.ost.months;
  const rows=M.ost.map(o=>`<tr><td>${esc(o.bank)}</td><td class="mu">${esc(o.acc)}</td>${(o.v||[]).map(v=>`<td class="num">${fmtCur(v)}</td>`).join('')}</tr>`).join('');
  const tot=`<tr class="sub"><td colspan="2">${esc(tr('Jami ($)'))}</td>${ms.map((_,i)=>{const s=M.ost.reduce((a,o)=>a+n(o.v&&o.v[i]),0);return `<td class="num">${fmtCur(s,false,false)}</td>`}).join('')}</tr>`;
  return table(th(esc(tr('Наименование банка')))+th(esc(tr('Счет')))+ms.map(m=>th(m,1)).join(''),rows+tot,'text-sm')},
@@ -1465,15 +1669,16 @@ sales(){
  const tabs=[['grp',"Yo'nalishlar kesimi"],['list',"Oy bo'yicha batafsil"]].map(([k,lbl])=>`<button class="${mode===k?'btn':'btn2'}" onclick="window.salesMode='${k}';document.querySelector('.nav.on').click()">${esc(tr(lbl))}</button>`).join('');
  const nav=`<div class="sub-bar flex flex-wrap items-center justify-between gap-2 mb-2"><div class="flex flex-wrap items-center gap-2"><span class="font-semibold text-base">${esc(tr('Sotuvlar'))} (${sy})</span>${cal}${fSel}${kSel}</div><div class="flex gap-1.5">${tabs}</div></div>`;
  if(mode==='grp'){
-  const order=['Дробление','Пробирный анализ','ICP-OES анализ','Прочие'];
+  const SPF=curProf(),other=SPF.otherDir;
+  const order=SPF.dirs.map(d=>d.key);
   const rest=[...new Set(filtered.map(x=>x.grp).filter(g=>g&&!order.includes(g)))];
-  const grps=[...order.filter(g=>filtered.some(x=>x.grp===g)||g==='Прочие'),...rest];
+  const grps=[...order.filter(g=>filtered.some(x=>x.grp===g)||(other&&g===other)),...rest];
   const msList=yMonths.length?yMonths:[1,2,3,4,5,6,7,8,9,10,11,12];
   const head=`<th style="position:sticky;left:0;min-width:250px;background:var(--panel);border-right:1px solid var(--line)">${esc(tr('Xizmat'))} (${sy})</th>`+msList.map(mn=>th(M_SHORT[mn-1]+' (шт)',1)+th(getCurr()==='UZS'?'UZS':'$',1)).join('')+th('Jami шт',1)+th(getCurr()==='UZS'?'Jami (UZS)':'Jami ($)',1);
   let tQ=0,tS=0,mQ=msList.map(()=>0),mS=msList.map(()=>0);
   const body=grps.map(g=>{
    const gItems=filtered.filter(x=>x.grp===g);
-   const isP=g==='Прочие';
+   const isP=!!other&&g===other;
    let rQ=0,rS=0;
    const cells=msList.map((mn,i)=>{
     const sub=gItems.filter(x=>x.m===mn);
@@ -1483,7 +1688,7 @@ sales(){
    }).join('');
    tQ+=rQ;tS+=rS;
    const srvs=[...new Set(gItems.map(x=>x.srv))];
-   const tag=isP?`<span class="ml-2 text-xs px-2 py-0.5 rounded" style="background:#1d2823;color:var(--gold)">${openP?'▼ Yopish':'▶ Batafsil ('+srvs.length+')'}</span>`:`<span class="mu text-xs ml-2">(${esc(srvs.join(', '))})</span>`;
+   const tag=isP?`<span class="ml-2 text-xs px-2 py-0.5 rounded" style="background:#1d2823;color:var(--gold)">${openP?'▼ Yopish':'▶ Batafsil ('+srvs.length+')'}</span>`:(srvs.length===1&&srvs[0]===g?'':`<span class="mu text-xs ml-2">(${esc(srvs.join(', '))})</span>`);
    const click=isP?`onclick="window.salesProchi=!window.salesProchi;document.querySelector('.nav.on').click()" style="cursor:pointer"`:'';
    let row=`<tr ${click}><td class="font-semibold" style="position:sticky;left:0;min-width:250px;background:${isP?'#162019':'var(--panel)'};border-right:1px solid var(--line);${isP?'color:var(--gold)':''}">${esc(tr(g))}${tag}</td>${cells}<td class="num font-semibold">${rQ?fmt(rQ):'—'}</td><td class="num font-semibold pos">${fmtCur(rS)}</td></tr>`;
    if(isP&&openP){
@@ -1522,20 +1727,21 @@ cost(){
  const mi=window.costMonth!=null?window.costMonth:defM;
  const yMatch=cy===dataY;
  const sel=monthCal(cy,mi,[dataY],"(y,m)=>{window.costYear=y;window.costMonth=m;document.querySelector('.nav.on').click()}",[12,'Yillik Itogi']);
- const tabs=[['dep',"Bo'limlar kesimi"],['b0','Umumiy (12 oy)'],['b1','Дробление'],['b2','Пробирный анализ'],['b3','ICP-OES']].map(([k,lbl])=>`<button class="${mode===k?'btn':'btn2'}" onclick="window.costMode='${k}';document.querySelector('.nav.on').click()">${esc(tr(lbl))}</button>`).join('');
+ const CPF=curProf(),CDEP=(M.costDeps&&M.costDeps.length===3)?M.costDeps:CPF.map.cost.colNames;
+ const tabs=[['dep',"Bo'limlar kesimi"],['b0','Umumiy (12 oy)'],['b1',CDEP[0]],['b2',CDEP[1]],['b3',CDEP[2]]].map(([k,lbl])=>`<button class="${mode===k?'btn':'btn2'}" onclick="window.costMode='${k}';document.querySelector('.nav.on').click()">${esc(tr(lbl))}</button>`).join('');
  const nav=`<div class="sub-bar flex flex-wrap items-center justify-between gap-2 mb-2"><div class="flex items-center gap-2"><span class="font-semibold text-base">${esc(tr('Tannarx'))} (${cy})</span>${sel}</div><div class="flex flex-wrap gap-1.5">${tabs}</div></div>`;
  const cols=dep?6:16;
- const head=`<th style="position:sticky;left:0;min-width:65px;background:var(--panel)">${esc(tr('Kod'))}</th><th style="position:sticky;left:65px;min-width:250px;background:var(--panel);border-right:1px solid var(--line)">${esc(tr('Xarajat moddasi'))}</th>`+(dep?['Дробление','Пробирный анализ','ICP-OES','Jami ($)'].map(c=>th(esc(tr(c)),1)).join(''):M_SHORT.map(m=>th(m,1)).join('')+th(esc(tr('Itogi ($)')),1)+th('%',1));
+ const head=`<th style="position:sticky;left:0;min-width:65px;background:var(--panel)">${esc(tr('Kod'))}</th><th style="position:sticky;left:65px;min-width:250px;background:var(--panel);border-right:1px solid var(--line)">${esc(tr('Xarajat moddasi'))}</th>`+(dep?[...CDEP,'Jami ($)'].map(c=>th(esc(tr(c)),1)).join(''):M_SHORT.map(m=>th(m,1)).join('')+th(esc(tr('Itogi ($)')),1)+th('%',1));
  const pick=(bs,d)=>!yMatch?0:(mi===12?bs[d].yt:(bs[d].ms[mi]||0));
  const rows=M.cost.map(s=>{
   if(s.grandUnit){
    if(dep){
     const gu=[1,2,3].map(d=>pick(s.grandUnit,d));
-    return `<tr style="background:#13261b;color:var(--pos)"><td colspan="2" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line);font-weight:600">${esc(tr('Себестоимость анализов за единицу ($ / analiz)'))}</td>${gu.map(v=>`<td class="num font-semibold">${fmtCur(v)}</td>`).join('')}<td class="num">—</td></tr>`;
+    return `<tr style="background:#13261b;color:var(--pos)"><td colspan="2" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line);font-weight:600">${esc(tr(CPF.lbl.grand))}</td>${gu.map(v=>`<td class="num font-semibold">${fmtCur(v)}</td>`).join('')}<td class="num">—</td></tr>`;
    }
    if(bi>0){
     const b=s.grandUnit[bi];
-    return `<tr style="background:#13261b;color:var(--pos)"><td colspan="2" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line);font-weight:600">${esc(tr('Себестоимость анализов за единицу ($ / analiz)'))}</td>${b.ms.map(v=>`<td class="num font-semibold">${yMatch?fmtCur(v):'—'}</td>`).join('')}<td class="num">—</td><td class="num">—</td></tr>`;
+    return `<tr style="background:#13261b;color:var(--pos)"><td colspan="2" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line);font-weight:600">${esc(tr(CPF.lbl.grand))}</td>${b.ms.map(v=>`<td class="num font-semibold">${yMatch?fmtCur(v):'—'}</td>`).join('')}<td class="num">—</td><td class="num">—</td></tr>`;
    }
    return '';
   }
@@ -1566,19 +1772,19 @@ cost(){
   if(s.qty){
    if(dep){
     const qv=[1,2,3].map(d=>pick(s.qty,d)),qt=qv.reduce((a,b)=>a+b,0);
-    h+=`<tr><td colspan="2" class="mu" style="position:sticky;left:0;background:var(--panel);border-right:1px solid var(--line)">${esc(tr('Количество анализов'))}</td>${qv.map(v=>`<td class="num mu">${v?fmt(v):'—'}</td>`).join('')}<td class="num mu">${qt?fmt(qt):'—'}</td></tr>`;
+    h+=`<tr><td colspan="2" class="mu" style="position:sticky;left:0;background:var(--panel);border-right:1px solid var(--line)">${esc(tr(CPF.lbl.qty))}</td>${qv.map(v=>`<td class="num mu">${v?fmt(v):'—'}</td>`).join('')}<td class="num mu">${qt?fmt(qt):'—'}</td></tr>`;
    }else if(bi>0){
     const b=s.qty[bi];
-    h+=`<tr><td colspan="2" class="mu" style="position:sticky;left:0;background:var(--panel);border-right:1px solid var(--line)">${esc(tr('Количество анализов'))}</td>${b.ms.map(v=>`<td class="num mu">${yMatch&&v?fmt(v):'—'}</td>`).join('')}<td class="num mu">${yMatch&&b.yt?fmt(b.yt):'—'}</td><td class="num mu">—</td></tr>`;
+    h+=`<tr><td colspan="2" class="mu" style="position:sticky;left:0;background:var(--panel);border-right:1px solid var(--line)">${esc(tr(CPF.lbl.qty))}</td>${b.ms.map(v=>`<td class="num mu">${yMatch&&v?fmt(v):'—'}</td>`).join('')}<td class="num mu">${yMatch&&b.yt?fmt(b.yt):'—'}</td><td class="num mu">—</td></tr>`;
    }
   }
   if(s.unit){
    if(dep){
     const uv=[1,2,3].map(d=>pick(s.unit,d));
-    h+=`<tr style="background:#13261b;color:var(--pos)"><td colspan="2" class="font-semibold" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line)">${esc(tr('Себестоимость услуг ($ / analiz)'))}</td>${uv.map(v=>`<td class="num font-semibold">${fmtCur(v)}</td>`).join('')}<td class="num">—</td></tr>`;
+    h+=`<tr style="background:#13261b;color:var(--pos)"><td colspan="2" class="font-semibold" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line)">${esc(tr(CPF.lbl.unit))}</td>${uv.map(v=>`<td class="num font-semibold">${fmtCur(v)}</td>`).join('')}<td class="num">—</td></tr>`;
    }else if(bi>0){
     const b=s.unit[bi];
-    h+=`<tr style="background:#13261b;color:var(--pos)"><td colspan="2" class="font-semibold" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line)">${esc(tr('Себестоимость услуг ($ / analiz)'))}</td>${b.ms.map(v=>`<td class="num font-semibold">${yMatch?fmtCur(v):'—'}</td>`).join('')}<td class="num font-semibold">${yMatch?fmtCur(b.yt):'—'}</td><td class="num">—</td></tr>`;
+    h+=`<tr style="background:#13261b;color:var(--pos)"><td colspan="2" class="font-semibold" style="position:sticky;left:0;background:#13261b;border-right:1px solid var(--line)">${esc(tr(CPF.lbl.unit))}</td>${b.ms.map(v=>`<td class="num font-semibold">${yMatch?fmtCur(v):'—'}</td>`).join('')}<td class="num font-semibold">${yMatch?fmtCur(b.yt):'—'}</td><td class="num">—</td></tr>`;
    }
   }
   return h;
@@ -1587,7 +1793,7 @@ cost(){
 
 dtkt(){
  const cols=(M&&M.dtktCols&&M.dtktCols.length)?M.dtktCols:(M&&M.dtktMonths?M.dtktMonths.map((l,i)=>({y:2026,m:i+1,label:l})):[]);
- const lastC=cols.length?cols[cols.length-1]:{y:2026,m:10};
+ const lastC=cols.length?cols[lastDtktIdx(cols)]:{y:2026,m:10};
  const dy=window.dtktYear!=null?window.dtktYear:lastC.y;
  const mi=window.dtktMonth!=null?window.dtktMonth:Math.max(0,lastC.m-1);
  const mode=window.dtktMode||'panel',nz=window.dtktNz||'nz';
@@ -1790,7 +1996,7 @@ dtkt(){
 bs(){
  if(!M||!M.bs||!M.bs.length||!M.bsMonths||!M.bsMonths.length)return empty();
  const cols=(M.bsCols&&M.bsCols.length)?M.bsCols:M.bsMonths.map((l,i)=>({y:2026,m:i+1,label:l}));
- const lastC=cols[cols.length-1];
+ const lastC=cols[lastBsIdx(cols)];
  const by=window.bsYear!=null?window.bsYear:lastC.y;
  const mi=window.bsMonth!=null?window.bsMonth:(lastC.m-1);
  const all=window.bsMode==='all';
@@ -1843,16 +2049,13 @@ pnl(){
  if(!M||!M.pnl||!M.pnl.rows||!M.pnl.rows.length)return empty();
  const mode=window.pnlMode||'all',mi=window.pnlMonth!=null?window.pnlMonth:-1;
  const showPct=(window.pnlPct!==false);
- const pnlDir=window.pnlDir||'all';
+ let pnlDir=window.pnlDir||'all';
  const heads=M.pnl.head||[], L=heads.length;
  const mHeads=heads.slice(0,-1),totLbl=heads[heads.length-1]||'Jami';
 
- const PNL_DIRS=[
-  ['all',tr('Barchasi')],
-  ['PREP-01','Дробление'],
-  ['FA_AU_AAS','Пробирный анализ'],
-  ['MULTI_ICP_OES','ICP-OES анализ']
- ];
+ const PPF=curProf(),PDIRS=PPF.dirs.filter(d=>d.code);
+ const PNL_DIRS=[['all',tr('Barchasi')],...PDIRS.map(d=>[d.code,d.label])];
+ if(!PNL_DIRS.some(x=>x[0]===pnlDir)){pnlDir='all';window.pnlDir='all';}
  const mapDirName=nm=>{
   const s=String(nm||'').trim();
   if(/^prep-01$/i.test(s))return 'Дробление';
@@ -1860,7 +2063,7 @@ pnl(){
   if(/^multi_icp_oes$/i.test(s))return 'ICP-OES анализ';
   return s;
  };
- const isDirCode=nm=>/^(prep-01|fa_au_aas|multi_icp_oes|дробление|пробирный анализ|icp-oes анализ)$/i.test(String(nm||'').trim());
+ const isDirCode=nm=>/^(prep-01|fa_au_aas|multi_icp_oes|дробление|пробирный анализ|icp-oes анализ)$/i.test(String(nm||'').trim())||PDIRS.some(d=>d.re.test(String(nm||'').trim()));
  const fixTotal=(arr,isCum=false)=>{
   const out=Array.from({length:L},(_,i)=>n(arr&&arr[i]));
   if(L>1&&!out[L-1]){
@@ -1870,7 +2073,7 @@ pnl(){
   return out;
  };
 
- const cal=monthCal(2026,mi,[2026],"(y,m)=>{window.pnlMonth=m;if(m===-1)window.pnlMode='all';document.querySelector('.nav.on').click()}",[-1,'Barcha oylar']);
+ const cal=monthCal(M.pnlYear||2026,mi,[M.pnlYear||2026],"(y,m)=>{window.pnlMonth=m;if(m===-1)window.pnlMode='all';document.querySelector('.nav.on').click()}",[-1,'Barcha oylar']);
  const tabs=[['all','Oyma-oy jadval'],['one',"Tanlangan oy"]].map(([k,lbl])=>`<button type="button" class="${mode===k?'btn':'btn2'}" onclick="window.pnlMode='${k}';document.querySelector('.nav.on').click()">${esc(tr(lbl))}</button>`).join('');
  const pctBtn=`<button type="button" class="${showPct?'btn':'btn2'}" onclick="window.pnlPct=!window.pnlPct;document.querySelector('.nav.on').click()"><i class="fa-solid fa-percent"></i><span>% Ulushi</span></button>`;
  const dirBtns=PNL_DIRS.map(([k,lbl])=>`<button type="button" class="${pnlDir===k?'btn':'btn2'}" onclick="window.pnlDir='${k}';document.querySelector('.nav.on').click()">${esc(lbl)}</button>`).join('');
@@ -1892,9 +2095,8 @@ pnl(){
    return {name:mapped,rawName:raw,v:fixTotal(p.v,isCum),keepName:isDirCode(raw)};
   });
  }else{
-  const dirRe=pnlDir==='PREP-01'?/^prep-01$|^дробление$/i:pnlDir==='FA_AU_AAS'?/^fa_au_aas$|^пробирный анализ$/i:/^multi_icp_oes$|^icp-oes/i;
-  const costIdx=pnlDir==='PREP-01'?1:pnlDir==='FA_AU_AAS'?2:3;
-  const dirLabel=pnlDir==='PREP-01'?'Дробление':pnlDir==='FA_AU_AAS'?'Пробирный анализ':'ICP-OES анализ';
+  const PD=PDIRS.find(d=>d.code===pnlDir)||PDIRS[0];
+  const dirRe=PD.re,costIdx=PD.costIdx,dirLabel=PD.key;
   let curSec='';
   const secVals={};
   M.pnl.rows.forEach(p=>{
@@ -2226,7 +2428,7 @@ if(view==='ops')return cfOpsView();
 },inv(){
  if((!M||!M.inv||!M.inv.length)&&(!M||!M.invOyma||!M.invOyma.items||!M.invOyma.items.length))return empty();
  const oMs=(M&&M.invOyma&&M.invOyma.months)||[];
- const lastMo=oMs.length?oMs[oMs.length-1]:{y:2026,m:10,ym:'2026-10',label:'Oktabr 2026'};
+ const lastMo=oMs.length?oMs[lastInvIdx(oMs)]:{y:2026,m:10,ym:'2026-10',label:'Oktabr 2026'};
  const curY=window.invYear!=null?window.invYear:lastMo.y;
  const curM=window.invMonth!=null?window.invMonth:(lastMo.m-1);
  const mode=window.invMode||'oyma';
@@ -2242,7 +2444,8 @@ if(view==='ops')return cfOpsView();
  const stSap='position:sticky;left:0;z-index:3;width:75px;min-width:75px;max-width:75px;padding:6px 8px;background:var(--panel);overflow:hidden;text-overflow:ellipsis;font-size:12px';
  const stMat='position:sticky;left:75px;z-index:3;width:165px;min-width:165px;max-width:165px;padding:6px 8px;background:var(--panel);border-right:1px solid var(--line);white-space:normal;font-size:12px';
  const stTot='position:sticky;left:0;z-index:8;width:240px;min-width:240px;max-width:240px;padding:6px 8px;background:#101813;border-right:1px solid var(--line);white-space:normal;font-size:12px';
- const matBox=s=>`<div style="width:149px;max-width:149px;white-space:normal;overflow-wrap:anywhere;line-height:1.25">${esc(s)}</div>`;
+ const matBox=(s,dp)=>`<div style="width:149px;max-width:149px;white-space:normal;overflow-wrap:anywhere;line-height:1.25">${esc(s)}${dp?`<div class="text-[10px] mt-0.5" style="color:var(--gold)">${esc(dp)}</div>`:''}</div>`;
+ const SGL=!!(M&&M.invOyma&&M.invOyma.single);
 
  const sumCards=(lbl,q,p,s)=>`<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-2.5">
   <div class="panel p-3 flex items-center justify-between" style="border-left:3px solid #3b82f6">
@@ -2283,7 +2486,7 @@ if(view==='ops')return cfOpsView();
    const cell=it.ms.find(x=>x.ym===selYM)||{qty:0,price:0,sum:0};
    const q=cell.qty,pr=pVal(cell.price,0),sm=sVal(cell.sum,0);
    tQ+=q;tP+=pr;tS+=sm;
-   return `<tr><td class="mu" style="${stSap}">${esc(it.sap)}</td><td style="${stMat}">${matBox(it.name)}</td><td class="num">${q?fmt(q):'—'}</td><td class="num mu">${pr?fmtCur(pr,false,true):'—'}</td><td class="num font-semibold">${sm?fmtCur(sm,false,true):'—'}</td></tr>`;
+   return `<tr><td class="mu" style="${stSap}">${esc(it.sap)}</td><td style="${stMat}">${matBox(it.name,it.dept)}</td><td class="num">${q?fmt(q):'—'}</td><td class="num mu">${pr?fmtCur(pr,false,true):'—'}</td><td class="num font-semibold">${sm?fmtCur(sm,false,true):'—'}</td></tr>`;
   }).join('');
   const tObj=(M.invOyma.totals||[]).find(t=>t.ym===selYM);
   const fQ=(tObj&&tObj.qty)?tObj.qty:tQ;
@@ -2295,8 +2498,8 @@ if(view==='ops')return cfOpsView();
 
  if(mode==='oyma'&&M&&M.invOyma&&M.invOyma.items&&M.invOyma.items.length){
   const head=`<th style="${stSapH}">SAP kod</th><th style="${stMatH}">Material</th>`
-   +showMs.map(mo=>th(esc(mo.label.replace(' 2026',''))+' (Soni)',1)+th(esc(mo.label.replace(' 2026',''))+' (Narxi)',1)+th(esc(mo.label.replace(' 2026',''))+' (Summasi)',1)).join('')
-   +th('Oxirgi Soni',1)+th('Oxirgi Narxi',1)+th('Oxirgi Summasi',1);
+   +showMs.map(mo=>SGL?th(esc(mo.label.replace(' 2026',''))+' (Summa)',1):(th(esc(mo.label.replace(' 2026',''))+' (Soni)',1)+th(esc(mo.label.replace(' 2026',''))+' (Narxi)',1)+th(esc(mo.label.replace(' 2026',''))+' (Summasi)',1))).join('')
+   +(SGL?th('Oxirgi Summasi',1):(th('Oxirgi Soni',1)+th('Oxirgi Narxi',1)+th('Oxirgi Summasi',1)));
   const mSumQ=showMs.map(()=>0),mSumP=showMs.map(()=>0),mSumS=showMs.map(()=>0);
   let grandLastQ=0,grandLastP=0,grandLastS=0;
   const body=M.invOyma.items.map(it=>{
@@ -2307,15 +2510,16 @@ if(view==='ops')return cfOpsView();
     const q=cell.qty,pr=pVal(cell.price,0),sm=sVal(cell.sum,0);
     mSumQ[idx]+=q;mSumP[idx]+=pr;mSumS[idx]+=sm;
     if(q!==0||sm!==0){lastQ=q;lastP=pr;lastS=sm;}
+    if(SGL)return `<td class="num">${sm?fmtCur(sm,false,true):'—'}</td>`;
     return `<td class="num mu">${q?fmt(q):'—'}</td><td class="num mu">${pr?fmtCur(pr,false,true):'—'}</td><td class="num">${sm?fmtCur(sm,false,true):'—'}</td>`;
    }).join('');
    grandLastQ+=lastQ;grandLastP+=lastP;grandLastS+=lastS;
    return `<tr>
     <td class="mu" style="${stSap}">${esc(it.sap)}</td>
-    <td style="${stMat}">${matBox(it.name)}</td>
+    <td style="${stMat}">${matBox(it.name,it.dept)}</td>
     ${cells}
-    <td class="num font-semibold">${lastQ?fmt(lastQ):'—'}</td>
-    <td class="num mu">${lastP?fmtCur(lastP,false,true):'—'}</td>
+    ${SGL?'':`<td class="num font-semibold">${lastQ?fmt(lastQ):'—'}</td>
+    <td class="num mu">${lastP?fmtCur(lastP,false,true):'—'}</td>`}
     <td class="num font-semibold pos">${lastS?fmtCur(lastS,false,true):'—'}</td>
    </tr>`;
   }).join('');
@@ -2324,9 +2528,10 @@ if(view==='ops')return cfOpsView();
    const tQ=(tObj&&tObj.qty)?tObj.qty:mSumQ[idx];
    const tP=mSumP[idx];
    const tS=(tObj&&tObj.sum)?(isUzs?tObj.sum*fx:tObj.sum):mSumS[idx];
+   if(SGL)return `<td class="num">${tS?fmtCur(tS,false,true):'—'}</td>`;
    return `<td class="num">${tQ?fmt(tQ):'—'}</td><td class="num">${tP?fmtCur(tP,false,true):'—'}</td><td class="num">${tS?fmtCur(tS,false,true):'—'}</td>`;
   }).join('');
-  const tot=`<tr class="sub"><td colspan="2" style="${stTot}">JAMI (${M.invOyma.items.length} pozitsiya — ${curY})</td>${totCells}<td class="num">${fmt(grandLastQ)}</td><td class="num">${grandLastP?fmtCur(grandLastP,false,true):'—'}</td><td class="num">${fmtCur(grandLastS,false,true)}</td></tr>`;
+  const tot=`<tr class="sub"><td colspan="2" style="${stTot}">JAMI (${M.invOyma.items.length} pozitsiya — ${curY})</td>${totCells}${SGL?'':`<td class="num">${fmt(grandLastQ)}</td><td class="num">${grandLastP?fmtCur(grandLastP,false,true):'—'}</td>`}<td class="num">${fmtCur(grandLastS,false,true)}</td></tr>`;
   return nav+sumCards('Oxirgi qoldiq',grandLastQ,grandLastP,grandLastS)+table(head,body+tot,'text-xs pnl-tbl inv-tbl');
  }
 
@@ -2338,7 +2543,7 @@ if(view==='ops')return cfOpsView();
   const body=M.inv.map(i=>{
    const q=i[mapK[0]],pr=pVal(i[mapK[1]],i[mapK[2]]),sm=sVal(i[mapK[3]],i[mapK[4]]);
    tQ+=q;tP+=pr;tS+=sm;
-   return `<tr><td class="mu" style="${stSap}">${esc(i.sap)}</td><td style="${stMat}">${matBox(i.name)}</td><td class="num">${q?fmt(q):'—'}</td><td class="num mu">${pr?fmtCur(pr,false,true):'—'}</td><td class="num font-semibold">${sm?fmtCur(sm,false,true):'—'}</td></tr>`;
+   return `<tr><td class="mu" style="${stSap}">${esc(i.sap)}</td><td style="${stMat}">${matBox(i.name,i.dept)}</td><td class="num">${q?fmt(q):'—'}</td><td class="num mu">${pr?fmtCur(pr,false,true):'—'}</td><td class="num font-semibold">${sm?fmtCur(sm,false,true):'—'}</td></tr>`;
   }).join('');
   const tot=`<tr class="sub"><td colspan="2" style="${stTot}">JAMI (${esc(selYM)})</td><td class="num">${fmt(tQ)}</td><td class="num">${tP?fmtCur(tP,false,true):'—'}</td><td class="num">${fmtCur(tS,false,true)}</td></tr>`;
   return nav+sumCards(selYM,tQ,tP,tS)+table(head,body+tot,'text-xs pnl-tbl inv-tbl');
@@ -2357,7 +2562,7 @@ if(view==='ops')return cfOpsView();
   bQ+=i.bQty;bP+=bp;bS+=bs;iQ+=i.iQty;iP+=ip;iS+=is;oQ+=i.oQty;oP+=op;oS+=os;eQ+=i.eQty;eP+=ep;eS+=es;
   return `<tr>
    <td class="mu" style="${stSap}">${esc(i.sap)}</td>
-   <td style="${stMat}">${matBox(i.name)}</td>
+   <td style="${stMat}">${matBox(i.name,i.dept)}</td>
    <td class="num">${i.bQty?fmt(i.bQty):'—'}</td><td class="num mu">${bp?fmtCur(bp,false,true):'—'}</td><td class="num font-semibold">${bs?fmtCur(bs,false,true):'—'}</td>
    <td class="num pos">${i.iQty?fmt(i.iQty):'—'}</td><td class="num mu">${ip?fmtCur(ip,false,true):'—'}</td><td class="num pos">${is?fmtCur(is,false,true):'—'}</td>
    <td class="num neg">${i.oQty?fmt(i.oQty):'—'}</td><td class="num mu">${op?fmtCur(op,false,true):'—'}</td><td class="num neg">${os?fmtCur(os,false,true):'—'}</td>
@@ -2383,7 +2588,7 @@ function drawCharts(){
  if(!DD)return;
  const labels=DD.months.map(m=>m.lbl);
  const cv=arr=>(arr||[]).map(v=>curAmt(v)||0);
- const selDir=window.dashDir||'Barchasi';
+ const selDir=(window.dashDir&&DD.dirs.some(d=>d.key===window.dashDir))?window.dashDir:'Barchasi';
  const isAllDir=selDir==='Barchasi';
  const selMetric=window.dashMetric||'Daromad';
  const defIdx=DD.activeIdx[DD.activeIdx.length-1];
@@ -2399,13 +2604,8 @@ function drawCharts(){
 
  // 1) Trend grafigi — tanlangan yo'nalish bo'yicha filtrlanadi
  if($('c_trend3')){
-  const allSets=[
-   {key:'Дробление',label:tr('Дробление'),data:cvCut(pickDirArr('Дробление')),borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
-   {key:'Пробирный анализ',label:tr('Пробирный анализ'),data:cvCut(pickDirArr('Пробирный анализ')),borderColor:'#f97316',backgroundColor:'rgba(249,115,22,.12)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
-   {key:'ICP-OES анализ',label:tr('ICP-OES анализ'),data:cvCut(pickDirArr('ICP-OES анализ')),borderColor:'#14b8a6',backgroundColor:'rgba(20,184,166,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false},
-   {key:'Прочие',label:tr('Прочие'),data:cvCut(pickDirArr('Прочие')),borderColor:'#a855f7',backgroundColor:'rgba(168,85,247,.14)',fill:true,tension:.3,pointRadius:4,spanGaps:false}
-  ];
-  const datasets=isAllDir?allSets.slice(0,3):allSets.filter(d=>d.key===selDir);
+  const allSets=DD.dirs.map(d=>({key:d.key,main:!!d.costIdx,label:tr(d.label),data:cvCut(pickDirArr(d.key)),borderColor:d.color,backgroundColor:d.color+'24',fill:true,tension:.3,pointRadius:4,spanGaps:false}));
+  const datasets=isAllDir?allSets.filter(d=>d.main):allSets.filter(d=>d.key===selDir);
   charts.c_trend3=new Chart($('c_trend3'),{
    type:'line',
    data:{labels,datasets},
@@ -2415,8 +2615,8 @@ function drawCharts(){
 
  // 2) Ulush (Donut) grafigi — tanlangan yo'nalish ajralib chiqadi, qolganlari xiralashadi
  if($('c_dir_donut')){
-  const dKeys=['Дробление','Пробирный анализ','ICP-OES анализ','Прочие'];
-  const baseCols=['#2563eb','#f97316','#14b8a6','#a855f7'];
+  const dKeys=DD.dirs.map(d=>d.key);
+  const baseCols=DD.dirs.map(d=>d.color);
   const rawVals=dKeys.map(k=>{
    const arr=pickDirArr(k);
    const raw=(window.dashMode==='all')?arr.reduce((a,b)=>a+n(b),0):(arr[selIdx]||0);
@@ -2510,11 +2710,7 @@ function drawCharts(){
   }
  };
 
- [
-  ['cu1','Дробление','#3b82f6'],
-  ['cu2','Пробирный анализ','#f97316'],
-  ['cu3','ICP-OES анализ','#14b8a6']
- ].forEach(([id,key,col])=>{
+ DD.dirs.filter(d=>d.costIdx).slice(0,3).map((d,i)=>['cu'+(i+1),d.key,d.color]).forEach(([id,key,col])=>{
   if($(id)){
    const active=isAllDir||selDir===key;
    const lineCol=active?(isAllDir?'#4472c4':col):'rgba(138,154,146,.35)';
@@ -2820,7 +3016,7 @@ function dtktCardView(){
  // --- Excel DT-KT bilan solishtirish (USD) ---
  let recon='';
  if(c.idx>=0&&M.dtkt[c.idx]&&M.dtktCols&&M.dtktCols.length){
-  const d=M.dtkt[c.idx],li=M.dtktCols.length-1,lc=M.dtktCols[li];
+  const d=M.dtkt[c.idx],li=lastDtktIdx(M.dtktCols),lc=M.dtktCols[li];
   const xl=(d.dt[li]||0)-(d.kt[li]||0);
   const endTs=lc.y*10000+lc.m*100+31;
   const led=c.ops.filter(o=>o.ts<=endTs).reduce((s,o)=>s+o.dd-o.kd,0);
@@ -3110,9 +3306,36 @@ const BS_DRILL={
  '690':{tab:'dtkt',nz:'kt',cats:['Прочее']},
  '740':{tab:'dtkt',nz:'kt'}
 };
-function bsHasDrill(code){return Boolean(BS_DRILL[String(code||'').trim()]);}
+// RG balansida qator kodlari boshqacha (330 — pul jami, 640 — yetkazib beruvchilar, 690 — ish haqi va h.k.)
+const BS_DRILL_RG={
+ '140':{tab:'inv'},'150':{tab:'inv'},'160':{tab:'inv'},
+ '220':{tab:'dtkt',nz:'dt'},
+ '230':{tab:'dtkt',nz:'dt',cats:['Реализация (mijozlar)']},
+ '240':{tab:'dtkt',nz:'dt',cats:['Intercompany']},
+ '250':{tab:'dtkt',nz:'dt',cats:['Intercompany']},
+ '260':{tab:'dtkt',nz:'dt',cats:['Поставщики местный','Поставщики импорт']},
+ '280':{tab:'dtkt',nz:'dt',cats:['Прочее']},
+ '290':{tab:'dtkt',nz:'dt',cats:['Налоги']},
+ '300':{tab:'dtkt',nz:'dt',cats:['Налоги']},
+ '310':{tab:'dtkt',nz:'dt',cats:['Прочее']},
+ '320':{tab:'dtkt',nz:'dt',cats:['Прочее']},
+ '330':{tab:'ost'},'340':{tab:'ost'},'350':{tab:'ost'},'360':{tab:'ost'},'370':{tab:'ost'},'380':{tab:'ost'},'390':{tab:'ost'},
+ '600':{tab:'dtkt',nz:'kt'},
+ '610':{tab:'dtkt',nz:'kt',cats:['Реализация (mijozlar)']},
+ '620':{tab:'dtkt',nz:'kt',cats:['Intercompany']},
+ '630':{tab:'dtkt',nz:'kt',cats:['Intercompany']},
+ '640':{tab:'dtkt',nz:'kt',cats:['Поставщики местный','Поставщики импорт']},
+ '650':{tab:'pnl'},
+ '670':{tab:'dtkt',nz:'kt',cats:['Налоги']},
+ '680':{tab:'dtkt',nz:'kt',cats:['Налоги']},
+ '690':{tab:'dtkt',nz:'kt',cats:['Прочее']},
+ '730':{tab:'dtkt',nz:'kt',cats:['Прочее']},
+ '740':{tab:'dtkt',nz:'kt'}
+};
+const bsDrillMap=()=>curProfKey()==='rock_geo'?BS_DRILL_RG:BS_DRILL;
+function bsHasDrill(code){return Boolean(bsDrillMap()[String(code||'').trim()]);}
 function bsDrill(code,y,m0){
- const cfg=BS_DRILL[String(code||'').trim()];if(!cfg)return;
+ const cfg=bsDrillMap()[String(code||'').trim()];if(!cfg)return;
  if(cfg.tab==='inv'){
   window.invYear=y;window.invMonth=m0;window.invMode='one';
   go('inv');return;
@@ -3242,4 +3465,4 @@ async function saveCompany(){const v=$('c-name').value.trim();if(!v)return alert
 async function renameCompany(){const c=companies.find(x=>String(x.id)===String(cid));const v=prompt('Yangi nom:',c?c.name:'');if(!v||!v.trim())return;const e=(await sb.from('companies').update({name:v.trim()}).eq('id',cid)).error;if(e)return alert('Xatolik: '+e.message);loadCompanies(cid)}
 </script>
 </body>
-</html>Kontragentni tanlang
+</html>
