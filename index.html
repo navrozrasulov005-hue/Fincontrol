@@ -2290,7 +2290,7 @@ pnl(){
  const outRows=[];
  dispRows.forEach(p=>{
   const nm=String(p.name||'').trim();
-  const sub=isSub(nm),main=isMain(nm),isNet=/^чистая прибыль/i.test(nm);
+  const sub=isSub(nm),main=isMain(nm),isNet=/^чистая прибыль/i.test(nm),isCum=/^долг\/предоплата/i.test(nm);
   const cls=isNet?'sub':sub?'sub':main?'font-semibold':'';
   const pad=(!sub&&!main)?'padding-left:28px;color:var(--mu)':'';
   const bg=isNet?'background:#13261b;color:var(--pos)':'';
@@ -2298,14 +2298,14 @@ pnl(){
   const td0=`<td style="position:sticky;left:0;min-width:270px;background:${isNet?'#13261b':sub?'#101813':'var(--panel)'};border-right:1px solid var(--line);${pad}">${esc(label)}</td>`;
   if(mode==='one'&&mIdx>=0){
    const val=n(p.v[mIdx]||0),totV=n(p.v[p.v.length-1]||0);
-   outRows.push(`<tr class="${cls}" style="${bg}">${td0}<td class="num font-semibold">${fmtCur(val)}</td><td class="num mu">${fmtCur(totV)}</td></tr>`);
+   outRows.push(`<tr class="${cls}" style="${bg}">${td0}<td class="num font-semibold">${fmtCur(val)}</td><td class="num ${isCum?'font-semibold pos':'mu'}" style="${isCum?'color:var(--pos)':''}">${fmtCur(totV)}</td></tr>`);
   }else{
-   outRows.push(`<tr class="${cls}" style="${bg}">${td0}${p.v.map((v,i)=>`<td class="num ${i===p.v.length-1?'font-semibold':''}">${fmtCur(n(v))}</td>`).join('')}</tr>`);
+   outRows.push(`<tr class="${cls}" style="${bg}">${td0}${p.v.map((v,i)=>{const last=i===p.v.length-1;return `<td class="num ${last?'font-semibold':''} ${isCum&&last?'pos':''}" style="${isCum&&last?'color:var(--pos)':''}">${fmtCur(n(v))}</td>`;}).join('')}</tr>`);
   }
   if(showPct&&/себестоимость|жами таннарх|^маржа$|накладной харажат|расходы периода|расходы по финансовой|чистая прибыль/i.test(nm)){
    outRows.push(pctRow(p.v,mIdx>=0?mIdx:0,/^маржа$/i.test(nm)));
   }
- });
+ });	
 
  const activeDirName=(PNL_DIRS.find(x=>x[0]===pnlDir)||PNL_DIRS[0])[1];
  const th0=`<th style="position:sticky;left:0;min-width:270px;background:var(--panel);border-right:1px solid var(--line)">${esc(tr("Ko'rsatkich (IFRS)"))} ${pnlDir!=='all'?'— '+esc(activeDirName):''}</th>`;
@@ -2705,18 +2705,83 @@ function drawCharts(){
   return DD.rev[key]||[];
  };
 
- // 1) Trend grafigi — tanlangan yo'nalish bo'yicha filtrlanadi
+ // 1) Trend grafigi — tanlangan yo'nalish bo'yicha filtrlanadi (nuqta sonlari bilan)
  if($('c_trend3')){
+  const trendUzs=getCurr()==='UZS';
+  const fmtTrend=v=>{
+   const s=v<0?'-':'',a=Math.abs(v);
+   if(trendUzs){
+    if(a>=1e9)return s+(a/1e9).toFixed(1).replace('.',',')+' mlrd';
+    if(a>=1e6)return s+(a>=1e8?Math.round(a/1e6):(a/1e6).toFixed(1).replace('.',','))+' mln';
+    if(a>=1e3)return s+Math.round(a/1e3)+' ming';
+    return s+Math.round(a);
+   }
+   if(a>=1e6)return s+'$'+(a/1e6).toFixed(2).replace('.',',')+'M';
+   if(a>=1e3)return s+'$'+Math.round(a/1e3)+'K';
+   return s+'$'+Math.round(a);
+  };
+  const trendLblPlugin={
+   id:'trendLblPlugin',
+   afterDatasetsDraw(chart){
+    const {ctx,chartArea}=chart;
+    if(!chartArea)return;
+    ctx.save();
+    ctx.font='600 10.5px "IBM Plex Sans", sans-serif';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    const len=chart.data.labels.length;
+    for(let i=0;i<len;i++){
+     const pts=[];
+     chart.data.datasets.forEach((ds,di)=>{
+      if(!chart.isDatasetVisible(di))return;
+      const v=ds.data[i];
+      if(v===null||v===undefined||!isFinite(v)||Math.abs(v)<0.01)return;
+      const el=chart.getDatasetMeta(di).data[i];
+      if(!el||el.skip)return;
+      pts.push({x:el.x,y:el.y-12,col:ds.borderColor,txt:fmtTrend(v)});
+     });
+     if(!pts.length)continue;
+     pts.sort((a,b)=>a.y-b.y);
+     const gap=13;
+     for(let k=1;k<pts.length;k++){
+      if(pts[k].y-pts[k-1].y<gap)pts[k].y=pts[k-1].y+gap;
+     }
+     if(pts[pts.length-1].y>chartArea.bottom-6){
+      const sh=pts[pts.length-1].y-(chartArea.bottom-6);
+      pts.forEach(p=>p.y-=sh);
+     }
+     if(pts[0].y<10){
+      const sh=10-pts[0].y;
+      pts.forEach(p=>p.y+=sh);
+     }
+     pts.forEach(p=>{
+      const x=Math.min(Math.max(p.x,chartArea.left+22),chartArea.right-22);
+      ctx.lineWidth=3.5;
+      ctx.lineJoin='round';
+      ctx.strokeStyle=isLight?'rgba(255,255,255,.92)':'rgba(20,28,24,.92)';
+      ctx.strokeText(p.txt,x,p.y);
+      ctx.fillStyle=p.col;
+      ctx.fillText(p.txt,x,p.y);
+     });
+    }
+    ctx.restore();
+   }
+  };
   const allSets=DD.dirs.map(d=>({key:d.key,main:!!d.costIdx,label:tr(d.label),data:cvCut(pickDirArr(d.key)),borderColor:d.color,backgroundColor:d.color+'24',fill:true,tension:.3,pointRadius:4,spanGaps:false}));
   const datasets=isAllDir?allSets.filter(d=>d.main):allSets.filter(d=>d.key===selDir);
   charts.c_trend3=new Chart($('c_trend3'),{
    type:'line',
    data:{labels,datasets},
-   options:{plugins:{legend:{position:'bottom'}},scales:{y:{ticks:{callback:v=>fmt(v)}}}}
+   options:{
+    layout:{padding:{top:22,right:14,left:6,bottom:0}},
+    plugins:{legend:{position:'bottom'}},
+    scales:{y:{ticks:{callback:v=>fmt(v)}}}
+   },
+   plugins:[trendLblPlugin]
   });
  }
 
- // 2) Ulush (Donut) grafigi — tanlangan yo'nalish ajralib chiqadi, qolganlari xiralashadi
+ // 2) Ulush (Donut) grafigi — foizlar bilan (halqa ichida, legendada va tooltipda)
  if($('c_dir_donut')){
   const dKeys=DD.dirs.map(d=>d.key);
   const baseCols=DD.dirs.map(d=>d.color);
@@ -2728,25 +2793,66 @@ function drawCharts(){
   const hasPos=rawVals.some(v=>v>0);
   const dVals=hasPos?rawVals.map(v=>Math.max(0,v)):rawVals.map(v=>Math.abs(v));
   const total=dVals.reduce((a,b)=>a+b,0);
+  const pcts=dVals.map(v=>total>0?(v/total*100):0);
+  const fmtPct=p=>p.toFixed(1).replace('.',',')+'%';
   const bgCols=dKeys.map((k,i)=>(isAllDir||k===selDir)?baseCols[i]:(baseCols[i]+'33'));
   const offsets=dKeys.map(k=>(!isAllDir&&k===selDir)?14:0);
-  const emptyPlugin={
-   id:'emptyDonut',
-   afterDraw(ch){
-    if(total>0)return;
-    const {ctx,chartArea:{left,right,top,bottom}}=ch;
+  const donutUzs=getCurr()==='UZS';
+  const donutLabels=dKeys.map((k,i)=>total>0?`${tr(k)} (${fmtPct(pcts[i])})`:tr(k));
+
+  const donutPctPlugin={
+   id:'donutPctPlugin',
+   afterDatasetsDraw(ch){
+    const {ctx,chartArea}=ch;
+    if(!chartArea)return;
+    const cx=(chartArea.left+chartArea.right)/2,cy=(chartArea.top+chartArea.bottom)/2;
     ctx.save();
-    ctx.fillStyle=isLight?'#5c6b64':'#8a9a92';
-    ctx.font='600 13px "IBM Plex Sans", sans-serif';
+    if(total<=0){
+     ctx.fillStyle=isLight?'#5c6b64':'#8a9a92';
+     ctx.font='600 13px "IBM Plex Sans", sans-serif';
+     ctx.textAlign='center';ctx.textBaseline='middle';
+     ctx.fillText("Bu oyda ma'lumot yo'q",cx,cy);
+     ctx.restore();
+     return;
+    }
+    const meta=ch.getDatasetMeta(0);
+    ctx.font='700 11.5px "IBM Plex Sans", sans-serif';
     ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.fillText("Bu oyda ma'lumot yo'q",(left+right)/2,(top+bottom)/2);
+    meta.data.forEach((arc,i)=>{
+     if(!ch.getDataVisibility(i))return;
+     const p=pcts[i];
+     if(p<4)return;
+     const pr=arc.getProps(['x','y','startAngle','endAngle','innerRadius','outerRadius'],true);
+     const ang=(pr.startAngle+pr.endAngle)/2;
+     const rad=(pr.innerRadius+pr.outerRadius)/2;
+     const tx=pr.x+Math.cos(ang)*rad;
+     const ty=pr.y+Math.sin(ang)*rad;
+     const dim=!isAllDir&&dKeys[i]!==selDir;
+     ctx.lineWidth=3;
+     ctx.lineJoin='round';
+     ctx.strokeStyle=dim?'rgba(0,0,0,.2)':'rgba(0,0,0,.45)';
+     ctx.strokeText(fmtPct(p),tx,ty);
+     ctx.fillStyle=dim?'rgba(255,255,255,.5)':'#ffffff';
+     ctx.fillText(fmtPct(p),tx,ty);
+    });
+    if(!isAllDir){
+     const si=dKeys.indexOf(selDir);
+     if(si>=0){
+      ctx.fillStyle=baseCols[si];
+      ctx.font='700 22px "IBM Plex Sans", sans-serif';
+      ctx.fillText(fmtPct(pcts[si]),cx,cy-6);
+      ctx.fillStyle=isLight?'#5c6b64':'#8a9a92';
+      ctx.font='500 11px "IBM Plex Sans", sans-serif';
+      ctx.fillText(tr(selDir),cx,cy+15);
+     }
+    }
     ctx.restore();
    }
   };
   charts.c_dir_donut=new Chart($('c_dir_donut'),{
    type:'doughnut',
    data:{
-    labels:dKeys.map(k=>tr(k)),
+    labels:donutLabels,
     datasets:[{
      data:total>0?dVals:[1],
      backgroundColor:total>0?bgCols:['rgba(138,154,146,.15)'],
@@ -2755,26 +2861,56 @@ function drawCharts(){
      hoverOffset:total>0?6:0
     }]
    },
-   options:{cutout:'62%',plugins:{legend:{position:'bottom',labels:{boxWidth:12,padding:10}},tooltip:{enabled:total>0}}},
-   plugins:[emptyPlugin]
+   options:{
+    cutout:'62%',
+    plugins:{
+     legend:{position:'bottom',labels:{boxWidth:12,padding:10}},
+     tooltip:{
+      enabled:total>0,
+      callbacks:{
+       label(ctx){
+        const val=ctx.parsed||0;
+        const vStr=donutUzs?(Math.round(val).toLocaleString('ru-RU')+" so'm"):('$'+val.toLocaleString('ru-RU',{maximumFractionDigits:2}));
+        return ` ${tr(dKeys[ctx.dataIndex])}: ${vStr} (${fmtPct(pcts[ctx.dataIndex])})`;
+       }
+      }
+     }
+    }
+   },
+   plugins:[donutPctPlugin]
   });
  }
 
- // 3) Oylik xarajatlar tarkibi va daromad — tanlangan yo'nalishga moslashadi
+ // 3) Oylik xarajatlar tarkibi va daromad — xarajatlar ustma-ust ajratilgan
  if($('c_mix')){
+  const sep=isLight?'#ffffff':'#141c18';
   const mixDatasets=isAllDir?[
-   {type:'line',label:'Daromad',data:cvCut(DD.pnl.rev),borderColor:'#14b8a6',backgroundColor:'#14b8a6',tension:.3,pointRadius:3,spanGaps:false},
-   {type:'bar',label:'Sebestoimost',data:cv(DD.pnl.cogs),backgroundColor:'#2563eb',borderRadius:4,stack:'exp'},
-   {type:'bar',label:'Davr xarajatlari',data:cv(DD.pnl.period),backgroundColor:'#f97316',borderRadius:4,stack:'exp'},
-   {type:'bar',label:'Soliqlar',data:cv(DD.pnl.tax),backgroundColor:'#8a9a92',borderRadius:4,stack:'exp'}
+   {type:'line',label:'Daromad',data:cvCut(DD.pnl.rev),borderColor:'#14b8a6',backgroundColor:'#14b8a6',borderWidth:2.5,tension:.3,pointRadius:3.5,spanGaps:false,stack:'rev',order:0},
+   {type:'bar',label:'Sebestoimost',data:cv(DD.pnl.cogs),backgroundColor:'#2563eb',borderColor:sep,borderWidth:1,borderRadius:3,stack:'exp',order:1},
+   {type:'bar',label:'Davr xarajatlari',data:cv(DD.pnl.period),backgroundColor:'#f97316',borderColor:sep,borderWidth:1,borderRadius:3,stack:'exp',order:1},
+   {type:'bar',label:'Soliqlar',data:cv(DD.pnl.tax),backgroundColor:'#a3b1aa',borderColor:sep,borderWidth:1,borderRadius:3,stack:'exp',order:1}
   ]:[
-   {type:'line',label:`Daromad (${tr(selDir)})`,data:cvCut(DD.rev[selDir]),borderColor:'#14b8a6',backgroundColor:'#14b8a6',tension:.3,pointRadius:3,spanGaps:false},
-   {type:'bar',label:'Sebestoimost',data:cv(DD.cost[selDir]),backgroundColor:'#2563eb',borderRadius:4,stack:'exp'},
-   {type:'bar',label:'Boshqa xarajatlar',data:cv((DD.totExp[selDir]||[]).map((v,i)=>Math.max(0,n(v)-n(DD.cost[selDir]&&DD.cost[selDir][i])))),backgroundColor:'#f97316',borderRadius:4,stack:'exp'}
+   {type:'line',label:`Daromad (${tr(selDir)})`,data:cvCut(DD.rev[selDir]),borderColor:'#14b8a6',backgroundColor:'#14b8a6',borderWidth:2.5,tension:.3,pointRadius:3.5,spanGaps:false,stack:'rev',order:0},
+   {type:'bar',label:'Sebestoimost',data:cv(DD.cost[selDir]),backgroundColor:'#2563eb',borderColor:sep,borderWidth:1,borderRadius:3,stack:'exp',order:1},
+   {type:'bar',label:'Boshqa xarajatlar',data:cv((DD.totExp[selDir]||[]).map((v,i)=>Math.max(0,n(v)-n(DD.cost[selDir]&&DD.cost[selDir][i])))),backgroundColor:'#f97316',borderColor:sep,borderWidth:1,borderRadius:3,stack:'exp',order:1}
   ];
   charts.c_mix=new Chart($('c_mix'),{
    data:{labels,datasets:mixDatasets},
-   options:{scales:{x:{stacked:true},y:{stacked:false,ticks:{callback:v=>fmt(v)}}},plugins:{legend:{position:'bottom'}}}
+   options:{
+    interaction:{mode:'index',intersect:false},
+    scales:{
+     x:{stacked:true},
+     y:{stacked:true,ticks:{callback:v=>fmt(v)}}
+    },
+    plugins:{
+     legend:{position:'bottom'},
+     tooltip:{
+      callbacks:{
+       label:ctx=>` ${ctx.dataset.label}: ${fmt(ctx.parsed.y)}`
+      }
+     }
+    }
+   }
   });
  }
 
