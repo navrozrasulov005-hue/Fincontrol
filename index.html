@@ -1608,7 +1608,10 @@ dash(){
  </div>`;
 
  const dBtns=['Barchasi',...DD.dirs.map(d=>d.key)].map(k=>`<button type="button" onclick="window.dashDir='${esc(k)}';go('dash')" class="bi-slicer-btn ${k===selDir?'on':''}">${esc(tr(k))}</button>`).join('');
- const metBtns=['Daromad','Xarajat / tannarx','Yalpi foyda','Sof foyda'].map(mt=>`<button type="button" onclick="window.dashMetric='${mt}';go('dash')" class="bi-slicer-btn ${mt===selMetric?'on':''}">${esc(tr(mt))}</button>`).join('');
+ const metBtns=['Daromad','Xarajat / tannarx','Yalpi foyda','Sof foyda','Soni'].map(mt=>`<button type="button" onclick="window.dashMetric='${mt}';go('dash')" class="bi-slicer-btn ${mt===selMetric?'on':''}">${esc(tr(mt))}</button>`).join('');
+ const trendUnit=selMetric==='Soni'
+  ?(curProfKey()==='rock_geo'?(selDir==='Barchasi'?'m / m³':(/blast/i.test(selDir)?'m³':'m')):'dona')
+  :cLbl;
 
  const midGrid=`<div class="grid lg:grid-cols-12 gap-3 mb-4 items-stretch">
   <div class="bi-card p-3 lg:col-span-2 flex flex-col gap-3">
@@ -1622,7 +1625,7 @@ dash(){
    </div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-6 flex flex-col justify-between">
-   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — ${esc(selDir==='Barchasi'?(DD.dirs.filter(d=>d.costIdx).length+" YO'NALISH"):tr(selDir))} (${cLbl})</div>
+   <div class="text-xs font-bold mu uppercase tracking-wider mb-2">TREND: ${esc(tr(selMetric))} — ${esc(selDir==='Barchasi'?(DD.dirs.filter(d=>d.costIdx).length+" YO'NALISH"):tr(selDir))} (${trendUnit})</div>
    <div class="flex-1 flex items-center"><canvas id="c_trend3" height="145"></canvas></div>
   </div>
   <div class="bi-card p-3.5 lg:col-span-4 flex flex-col justify-between">
@@ -2694,22 +2697,33 @@ function drawCharts(){
  const selDir=(window.dashDir&&DD.dirs.some(d=>d.key===window.dashDir))?window.dashDir:'Barchasi';
  const isAllDir=selDir==='Barchasi';
  const selMetric=window.dashMetric||'Daromad';
+ const isQty=selMetric==='Soni';
+ const isRG=curProfKey()==='rock_geo';
+ const qtyUnit=k=>isRG?(/blast/i.test(k)?'m³':'m'):'dona';
  const defIdx=DD.activeIdx[DD.activeIdx.length-1];
  const selIdx=(window.dashColIdx!=null&&window.dashColIdx>=0&&window.dashColIdx<DD.months.length)?window.dashColIdx:defIdx;
  const cvCut=arr=>(arr||[]).map((v,i)=>i>defIdx?null:(curAmt(v)||0));
+ const qtyCut=arr=>(arr||[]).map((v,i)=>i>defIdx?null:(n(v)||0));
 
  const pickDirArr=(key)=>{
+  if(isQty)return DD.qty[key]||[];
   if(selMetric==='Xarajat / tannarx')return DD.cost[key]||[];
   if(selMetric==='Yalpi foyda')return DD.gp[key]||[];
   if(selMetric==='Sof foyda')return DD.dirNet[key]||DD.gp[key]||[];
   return DD.rev[key]||[];
  };
 
- // 1) Trend grafigi — tanlangan yo'nalish bo'yicha filtrlanadi (nuqta sonlari bilan)
+ // 1) Trend grafigi — summa yoki Soni (metraj / dona)
  if($('c_trend3')){
   const trendUzs=getCurr()==='UZS';
+  const dualY=isQty&&isAllDir&&isRG;
   const fmtTrend=v=>{
    const s=v<0?'-':'',a=Math.abs(v);
+   if(isQty){
+    if(a>=1e6)return s+(a/1e6).toFixed(2).replace('.',',')+'M';
+    if(a>=1e5)return s+Math.round(a/1e3)+'K';
+    return s+Math.round(a).toLocaleString('ru-RU');
+   }
    if(trendUzs){
     if(a>=1e9)return s+(a/1e9).toFixed(1).replace('.',',')+' mlrd';
     if(a>=1e6)return s+(a>=1e8?Math.round(a/1e6):(a/1e6).toFixed(1).replace('.',','))+' mln';
@@ -2767,28 +2781,67 @@ function drawCharts(){
     ctx.restore();
    }
   };
-  const allSets=DD.dirs.map(d=>({key:d.key,main:!!d.costIdx,label:tr(d.label),data:cvCut(pickDirArr(d.key)),borderColor:d.color,backgroundColor:d.color+'24',fill:true,tension:.3,pointRadius:4,spanGaps:false}));
+  const allSets=DD.dirs.map(d=>({
+   key:d.key,
+   main:!!d.costIdx,
+   label:isQty?`${tr(d.label)} (${qtyUnit(d.key)})`:tr(d.label),
+   data:isQty?qtyCut(pickDirArr(d.key)):cvCut(pickDirArr(d.key)),
+   borderColor:d.color,
+   backgroundColor:d.color+'24',
+   fill:true,
+   tension:.3,
+   pointRadius:4,
+   spanGaps:false,
+   yAxisID:(dualY&&/blast/i.test(d.key))?'y1':'y'
+  }));
   const datasets=isAllDir?allSets.filter(d=>d.main):allSets.filter(d=>d.key===selDir);
+  const trendScales={
+   y:{
+    position:'left',
+    ticks:{callback:v=>fmt(v)},
+    ...(dualY?{title:{display:true,text:'Metraj (m)',color:'#60a5fa',font:{size:11,weight:'600'}}}:{})
+   }
+  };
+  if(dualY){
+   trendScales.y1={
+    position:'right',
+    grid:{drawOnChartArea:false},
+    ticks:{callback:v=>fmt(v),color:'#14b8a6'},
+    title:{display:true,text:'Blasting (m³)',color:'#14b8a6',font:{size:11,weight:'600'}}
+   };
+  }
   charts.c_trend3=new Chart($('c_trend3'),{
    type:'line',
    data:{labels,datasets},
    options:{
     layout:{padding:{top:22,right:14,left:6,bottom:0}},
-    plugins:{legend:{position:'bottom'}},
-    scales:{y:{ticks:{callback:v=>fmt(v)}}}
+    plugins:{
+     legend:{position:'bottom'},
+     tooltip:{
+      callbacks:{
+       label(ctx){
+        const v=ctx.parsed.y;
+        if(v===null||v===undefined)return '';
+        if(isQty)return ` ${tr(ctx.dataset.key)}: ${fmt(v)} ${qtyUnit(ctx.dataset.key)}`;
+        return ` ${ctx.dataset.label}: ${trendUzs?(Math.round(v).toLocaleString('ru-RU')+" so'm"):('$'+v.toLocaleString('ru-RU',{maximumFractionDigits:2}))}`;
+       }
+      }
+     }
+    },
+    scales:trendScales
    },
    plugins:[trendLblPlugin]
   });
  }
 
- // 2) Ulush (Donut) grafigi — foizlar bilan (halqa ichida, legendada va tooltipda)
+ // 2) Ulush (Donut) grafigi — foizlar bilan (summa yoki Soni)
  if($('c_dir_donut')){
   const dKeys=DD.dirs.map(d=>d.key);
   const baseCols=DD.dirs.map(d=>d.color);
   const rawVals=dKeys.map(k=>{
    const arr=pickDirArr(k);
    const raw=(window.dashMode==='all')?arr.reduce((a,b)=>a+n(b),0):(arr[selIdx]||0);
-   return curAmt(raw)||0;
+   return isQty?(n(raw)||0):(curAmt(raw)||0);
   });
   const hasPos=rawVals.some(v=>v>0);
   const dVals=hasPos?rawVals.map(v=>Math.max(0,v)):rawVals.map(v=>Math.abs(v));
@@ -2870,7 +2923,9 @@ function drawCharts(){
       callbacks:{
        label(ctx){
         const val=ctx.parsed||0;
-        const vStr=donutUzs?(Math.round(val).toLocaleString('ru-RU')+" so'm"):('$'+val.toLocaleString('ru-RU',{maximumFractionDigits:2}));
+        const vStr=isQty
+         ?(Math.round(val).toLocaleString('ru-RU')+' '+qtyUnit(dKeys[ctx.dataIndex]))
+         :(donutUzs?(Math.round(val).toLocaleString('ru-RU')+" so'm"):('$'+val.toLocaleString('ru-RU',{maximumFractionDigits:2})));
         return ` ${tr(dKeys[ctx.dataIndex])}: ${vStr} (${fmtPct(pcts[ctx.dataIndex])})`;
        }
       }
